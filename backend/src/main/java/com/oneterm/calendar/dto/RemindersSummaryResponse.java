@@ -3,7 +3,7 @@ package com.oneterm.calendar.dto;
 import java.util.List;
 
 /**
- * 智能日程提醒汇总响应 DTO。
+ * Smart reminder summary. hiddenCount = items dismissed or snoozed by the user.
  */
 public record RemindersSummaryResponse(
         int totalCount,
@@ -13,6 +13,7 @@ public record RemindersSummaryResponse(
         List<ReminderItemDto> upcomingExams,
         List<ReminderItemDto> upcomingDeadlines,
         List<ReminderItemDto> conflictAlerts,
-        List<ReminderItemDto> todayReviewTopics
+        List<ReminderItemDto> todayReviewTopics,
+        int hiddenCount
 ) {
 }

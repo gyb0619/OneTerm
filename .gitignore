@@ -50,3 +50,8 @@ data
 /OneTerm/
 /项目源代码/
 backend/src/main/resources/static/
+
+# Word documents are not tracked (attach to Releases instead)
+*.docx
+# Bundled JRE (jlink) lives only in the release folder
+jre/

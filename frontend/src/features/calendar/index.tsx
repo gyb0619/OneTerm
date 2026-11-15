@@ -44,6 +44,13 @@ import { CalendarReminderBanner } from './components/CalendarReminderBanner';
 
 type CalendarTab = 'weekly' | 'workload' | 'review';
 
+/** 以本地时区格式化 YYYY-MM-DD（避免 toISOString 的 UTC 偏移问题）。 */
+function formatLocalDate(d: Date): string {
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
 export const CalendarPage: React.FC = () => {
   const navigate = useNavigate();
   const {
@@ -58,7 +65,11 @@ export const CalendarPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const [currentWeekMonday, setCurrentWeekMonday] = useState<string>('2026-11-02');
+  const [semesterStart, setSemesterStart] = useState<string>(
+    () => window.localStorage.getItem('oneterm.semesterStart') || DEFAULT_SEMESTER_START
+  );
+  const todayMonday = useMemo(() => getMondayOfDate(formatLocalDate(new Date())), []);
+  const [currentWeekMonday, setCurrentWeekMonday] = useState<string>(todayMonday);
   const [showConflictModal, setShowConflictModal] = useState<boolean>(false);
   const [selectedConflictIndex, setSelectedConflictIndex] = useState<number | null>(null);
   const [secondaryHighlightedEventId, setSecondaryHighlightedEventId] = useState<number | null>(null);
@@ -80,13 +91,21 @@ export const CalendarPage: React.FC = () => {
       const data = await calendarApi.getOverview();
       setOverview(data);
 
-      if (!preserveWeek) {
-        if (data.weeklyDensity && data.weeklyDensity.length > 0) {
-          setCurrentWeekMonday(data.weeklyDensity[0].weekStart);
-        } else if (data.events && data.events.length > 0) {
-          const firstDate = parseEventDateTimeParts(data.events[0].startTime).dateStr;
-          setCurrentWeekMonday(getMondayOfDate(firstDate));
-        }
+      if (!preserveWeek && data.events && data.events.length > 0) {
+        // 优先展示「本周」；若本周没有任何日程，则跳到最近一个即将到来的日程所在周，再不行取最后一周
+        const dates = data.events
+          .map((e) => parseEventDateTimeParts(e.startTime).dateStr)
+          .sort();
+        const todayStr = formatLocalDate(new Date());
+        const hasThisWeek = dates.some(
+          (d) => getMondayOfDate(d) === todayMonday
+        );
+        const upcoming = dates.find((d) => d >= todayStr);
+        setCurrentWeekMonday(
+          hasThisWeek
+            ? todayMonday
+            : getMondayOfDate(upcoming ?? dates[dates.length - 1])
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '加载日历全景失败';
@@ -94,7 +113,7 @@ export const CalendarPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [todayMonday]);
 
   useEffect(() => {
     void fetchOverview(false);
@@ -120,8 +139,19 @@ export const CalendarPage: React.FC = () => {
   }, [highlightedEventId, overview]);
 
   const currentWeekNum = useMemo(() => {
-    return getSemesterWeekNumber(currentWeekMonday);
-  }, [currentWeekMonday]);
+    return getSemesterWeekNumber(currentWeekMonday, semesterStart);
+  }, [currentWeekMonday, semesterStart]);
+
+  const todayWeekNum = useMemo(
+    () => getSemesterWeekNumber(todayMonday, semesterStart),
+    [todayMonday, semesterStart]
+  );
+
+  const handleSemesterStartChange = (value: string) => {
+    if (!value) return;
+    setSemesterStart(value);
+    window.localStorage.setItem('oneterm.semesterStart', value);
+  };
 
   const handleSelectConflict = (pair: ConflictPairDto, index: number) => {
     setSelectedConflictIndex(index);
@@ -150,12 +180,11 @@ export const CalendarPage: React.FC = () => {
   };
 
   const handleResetToCurrentWeek = () => {
-    // 默认示例数据教学周为第 11 周（2026-11-02）
-    setCurrentWeekMonday('2026-11-02');
+    setCurrentWeekMonday(todayMonday);
   };
 
   const handleSelectWeekNumber = (week: number) => {
-    const monday = getDateOfSemesterWeek(week);
+    const monday = getDateOfSemesterWeek(week, semesterStart);
     setCurrentWeekMonday(monday);
   };
 
@@ -334,10 +363,19 @@ export const CalendarPage: React.FC = () => {
               >
                 {Array.from({ length: DEFAULT_TOTAL_WEEKS }, (_, i) => i + 1).map((w) => (
                   <option key={w} value={w}>
-                    第 {w} 周 {w === 11 ? '(当前学期周)' : ''}
+                    第 {w} 周 {w === todayWeekNum ? '(本周)' : ''}
                   </option>
                 ))}
               </select>
+
+              <input
+                type="date"
+                value={semesterStart}
+                onChange={(e) => handleSemesterStartChange(e.target.value)}
+                className="bg-transparent text-xs text-slate-500 py-1 px-1 border-l border-slate-200 focus:outline-none cursor-pointer"
+                title="开学日期（用于计算教学周次，可自行修改）"
+                aria-label="开学日期"
+              />
 
               <button
                 type="button"

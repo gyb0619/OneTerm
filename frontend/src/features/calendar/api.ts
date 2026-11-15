@@ -36,6 +36,34 @@ export interface BatchCreateReviewTopicsPayload {
   autoSchedule?: boolean;
 }
 
+export interface ReminderPrefs {
+  examLeadMinutes: number;
+  deadlineLeadMinutes: number;
+  classLeadMinutes: number;
+}
+
+export const DEFAULT_REMINDER_PREFS: ReminderPrefs = {
+  examLeadMinutes: 1440,
+  deadlineLeadMinutes: 1440,
+  classLeadMinutes: 15,
+};
+
+const PREFS_KEY = 'oneterm.reminderPrefs';
+
+export function loadReminderPrefs(): ReminderPrefs {
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    if (raw) return { ...DEFAULT_REMINDER_PREFS, ...JSON.parse(raw) };
+  } catch {
+    // ignore corrupted local settings
+  }
+  return DEFAULT_REMINDER_PREFS;
+}
+
+export function saveReminderPrefs(prefs: ReminderPrefs): void {
+  window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+}
+
 export const calendarApi = {
   getOverview: (semesterStart?: string, semesterEnd?: string) => {
     const params = new URLSearchParams();
@@ -48,6 +76,17 @@ export const calendarApi = {
   },
 
   getConflicts: () => httpClient.get<ConflictPairDto[]>('/api/calendar/conflicts'),
+
+  dismissReminder: (itemId: string) =>
+    httpClient.post<{ success: boolean }>(`/api/calendar/reminders/${encodeURIComponent(itemId)}/dismiss`),
+
+  snoozeReminder: (itemId: string, minutes: number) =>
+    httpClient.post<{ success: boolean }>(
+      `/api/calendar/reminders/${encodeURIComponent(itemId)}/snooze?minutes=${minutes}`
+    ),
+
+  restoreReminders: () =>
+    httpClient.post<{ success: boolean; restored: number }>('/api/calendar/reminders/restore'),
 
   getReminders: (referenceDate?: string) => {
     const query = referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : '';
@@ -81,7 +120,13 @@ export const calendarApi = {
     httpClient.delete<{ success: boolean; message?: string }>(`/api/calendar/review-topics/${id}`),
 
   downloadIcsFile: async (): Promise<void> => {
-    const icsText = await httpClient.get<string>('/api/calendar/export.ics', {
+    const prefs = loadReminderPrefs();
+    const qs = new URLSearchParams({
+      examLeadMinutes: String(prefs.examLeadMinutes),
+      deadlineLeadMinutes: String(prefs.deadlineLeadMinutes),
+      classLeadMinutes: String(prefs.classLeadMinutes),
+    }).toString();
+    const icsText = await httpClient.get<string>(`/api/calendar/export.ics?${qs}`, {
       headers: { Accept: 'text/calendar, text/plain, */*' },
     });
     const blob = new Blob([icsText], { type: 'text/calendar;charset=utf-8' });

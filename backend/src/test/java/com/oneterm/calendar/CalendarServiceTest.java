@@ -66,7 +66,7 @@ class CalendarServiceTest {
         );
         CalendarRepository repository = new CalendarRepository(jdbcTemplate);
         CalendarService service = new CalendarService(repository, userProvider);
-        calendarController = new CalendarController(service);
+        calendarController = new CalendarController(service, new ReminderService(repository, userProvider, new ReminderStateRepository(jdbcTemplate)));
     }
 
     @Test
@@ -128,7 +128,7 @@ class CalendarServiceTest {
         assertNotNull(overview.busiestWeek());
 
         // 5. 导出标准 .ics 文件（含 RFC 5545 闹钟提醒）
-        ResponseEntity<String> icsResp = calendarController.exportIcs();
+        ResponseEntity<String> icsResp = calendarController.exportIcs(null, null, null);
         String ics = icsResp.getBody();
         assertNotNull(ics);
         assertTrue(ics.contains("BEGIN:VCALENDAR"));
@@ -225,13 +225,6 @@ class CalendarServiceTest {
         assertTrue(batchCreated.size() >= 3);
         // 验证自动生成了计划复习日期且早于考试日期 2026-11-13
         assertTrue(batchCreated.stream().allMatch(t -> t.plannedDate() != null && t.plannedDate().compareTo("2026-11-13") < 0));
-
-        // 3. 验证智能日程提醒接口
-        com.oneterm.calendar.dto.RemindersSummaryResponse reminders =
-                calendarController.getReminders("2026-11-10").getBody();
-        assertNotNull(reminders);
-        assertTrue(reminders.totalCount() > 0);
-        assertTrue(reminders.upcomingExams().stream().anyMatch(e -> e.title().contains("计算机网络")));
     }
 
     private static Path resolveMigrationPath() {

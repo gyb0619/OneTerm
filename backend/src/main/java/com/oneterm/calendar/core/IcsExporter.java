@@ -29,6 +29,30 @@ public final class IcsExporter {
      * 生成包含事件与已排期复习任务的标准 RFC 5545 .ics 文本。
      */
     public static String exportIcs(List<CalendarEventDto> events, List<ReviewTopicDto> reviewTopics) {
+        return exportIcs(events, reviewTopics, AlarmPrefs.DEFAULT);
+    }
+
+    /** 用户可自定义的"首个提醒"提前量（分钟）。考前最后 2 小时 / 截止前 3 小时的兜底提醒保持不变。 */
+    public record AlarmPrefs(int examLeadMinutes, int deadlineLeadMinutes, int classLeadMinutes) {
+        public static final AlarmPrefs DEFAULT = new AlarmPrefs(1440, 1440, 15);
+        private static final int MIN = 5;
+        private static final int MAX = 14 * 1440;
+
+        public static AlarmPrefs of(Integer exam, Integer deadline, Integer clazz) {
+            return new AlarmPrefs(
+                    clamp(exam, DEFAULT.examLeadMinutes),
+                    clamp(deadline, DEFAULT.deadlineLeadMinutes),
+                    clamp(clazz, DEFAULT.classLeadMinutes)
+            );
+        }
+
+        private static int clamp(Integer v, int fallback) {
+            return v == null ? fallback : Math.max(MIN, Math.min(MAX, v));
+        }
+    }
+
+    public static String exportIcs(List<CalendarEventDto> events, List<ReviewTopicDto> reviewTopics, AlarmPrefs prefs) {
+        AlarmPrefs safePrefs = prefs != null ? prefs : AlarmPrefs.DEFAULT;
         List<CalendarEventDto> safeEvents = events != null ? events : List.of();
         List<ReviewTopicDto> safeTopics = reviewTopics != null ? reviewTopics : List.of();
 
@@ -91,7 +115,7 @@ public final class IcsExporter {
             sb.append("CATEGORIES:").append(escapeIcsText(typeLabel)).append(CRLF);
 
             // 智能手机日历闹钟提醒（RFC 5545 VALARM）
-            appendAlarmsForEvent(sb, event.type(), event.title(), event.location());
+            appendAlarmsForEvent(sb, event.type(), event.title(), event.location(), safePrefs);
 
             sb.append("END:VEVENT").append(CRLF);
         }
@@ -142,7 +166,7 @@ public final class IcsExporter {
         return sb.toString();
     }
 
-    private static void appendAlarmsForEvent(StringBuilder sb, String type, String title, String location) {
+    private static void appendAlarmsForEvent(StringBuilder sb, String type, String title, String location, AlarmPrefs prefs) {
         String safeTitle = nullToEmpty(title);
         String safeLoc = (location != null && !location.isBlank()) ? " 地点：" + location : "";
         String normType = type != null ? type.trim().toLowerCase() : "";
@@ -150,17 +174,17 @@ public final class IcsExporter {
         switch (normType) {
             case "exam" -> {
                 // 考试：提前 1 天 + 提前 2 小时响铃提醒
-                appendAlarm(sb, "-P1D", "【考试预警】明天进行 " + safeTitle + "，请做好准考证与文具准备！" + safeLoc);
+                appendAlarm(sb, trigger(prefs.examLeadMinutes()), "【考试预警】" + leadLabel(prefs.examLeadMinutes()) + "后进行 " + safeTitle + "，请做好准考证与文具准备！" + safeLoc);
                 appendAlarm(sb, "-PT2H", "【考试提醒】距离 " + safeTitle + " 开考仅剩 2 小时，请即刻前往考场！" + safeLoc);
             }
             case "deadline" -> {
                 // 大作业截止：提前 1 天 + 提前 3 小时提醒
-                appendAlarm(sb, "-P1D", "【作业截止预警】" + safeTitle + " 将于明天截止，请尽快完成并提交！");
+                appendAlarm(sb, trigger(prefs.deadlineLeadMinutes()), "【作业截止预警】" + safeTitle + " 将于" + leadLabel(prefs.deadlineLeadMinutes()) + "后截止，请尽快完成并提交！");
                 appendAlarm(sb, "-PT3H", "【紧急截止提醒】" + safeTitle + " 距离最终截止仅剩 3 小时！");
             }
             case "course" -> {
                 // 课程：提前 15 分钟提醒
-                appendAlarm(sb, "-PT15M", "【上课提醒】15分钟后开始 " + safeTitle + "，请带齐教材前往教室！" + safeLoc);
+                appendAlarm(sb, trigger(prefs.classLeadMinutes()), "【上课提醒】" + leadLabel(prefs.classLeadMinutes()) + "后开始 " + safeTitle + "，请带齐教材前往教室！" + safeLoc);
             }
             case "activity" -> {
                 // 活动：提前 30 分钟提醒
@@ -171,6 +195,27 @@ public final class IcsExporter {
                 appendAlarm(sb, "-PT15M", "【日程提醒】" + safeTitle + safeLoc);
             }
         }
+    }
+
+    /** 分钟数 -> RFC 5545 负向 TRIGGER 值，如 1440 -> -P1D，120 -> -PT2H，15 -> -PT15M。 */
+    public static String trigger(int minutes) {
+        if (minutes % 1440 == 0) {
+            return "-P" + (minutes / 1440) + "D";
+        }
+        if (minutes % 60 == 0) {
+            return "-PT" + (minutes / 60) + "H";
+        }
+        return "-PT" + minutes + "M";
+    }
+
+    static String leadLabel(int minutes) {
+        if (minutes % 1440 == 0) {
+            return minutes / 1440 + " 天";
+        }
+        if (minutes % 60 == 0) {
+            return minutes / 60 + " 小时";
+        }
+        return minutes + " 分钟";
     }
 
     private static void appendAlarm(StringBuilder sb, String trigger, String description) {

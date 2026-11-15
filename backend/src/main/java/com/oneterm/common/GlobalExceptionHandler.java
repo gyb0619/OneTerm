@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -47,6 +48,15 @@ public class GlobalExceptionHandler {
             msg = manv.getBindingResult().getFieldError().getDefaultMessage();
         }
         return buildErrorResponse(new ApiError(ErrorCode.BAD_REQUEST.name(), msg), ErrorCode.BAD_REQUEST.getStatus(), request);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<?> handleUnreadableBody(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        return buildErrorResponse(
+                new ApiError(ErrorCode.BAD_REQUEST.name(), "请求体格式不正确，请使用 UTF-8 编码的合法 JSON"),
+                ErrorCode.BAD_REQUEST.getStatus(),
+                request
+        );
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

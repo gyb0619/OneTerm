@@ -1,27 +1,35 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './shared/components/AppLayout';
 import AuthPage from './features/auth';
-import AdminPage from './features/admin';
-import ExtractPage from './features/extract';
-import CalendarPage from './features/calendar';
-import QaPage from './features/qa';
-import VisualizePage from './features/visualize';
+
+// 路由级代码分割：非登录页按需加载，显著减小首屏 JS 体积
+const AdminPage = lazy(() => import('./features/admin'));
+const ExtractPage = lazy(() => import('./features/extract'));
+const CalendarPage = lazy(() => import('./features/calendar'));
+const QaPage = lazy(() => import('./features/qa'));
+const VisualizePage = lazy(() => import('./features/visualize'));
+
+const PageFallback: React.FC = () => (
+  <div className="py-16 text-center text-sm text-slate-400 animate-pulse">页面加载中…</div>
+);
 
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<AuthPage />} />
-        <Route element={<AppLayout />}>
-          <Route index element={<Navigate to="/calendar" replace />} />
-          <Route path="/extract" element={<ExtractPage />} />
-          <Route path="/calendar" element={<CalendarPage />} />
-          <Route path="/qa" element={<QaPage />} />
-          <Route path="/visualize" element={<VisualizePage />} />
-          <Route path="/admin" element={<AdminPage />} />
-        </Route>
-      </Routes>
+      <Suspense fallback={<PageFallback />}>
+        <Routes>
+          <Route path="/login" element={<AuthPage />} />
+          <Route element={<AppLayout />}>
+            <Route index element={<Navigate to="/calendar" replace />} />
+            <Route path="/extract" element={<ExtractPage />} />
+            <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/qa" element={<QaPage />} />
+            <Route path="/visualize" element={<VisualizePage />} />
+            <Route path="/admin" element={<AdminPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 };

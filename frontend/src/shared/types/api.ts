@@ -110,6 +110,7 @@ export interface RemindersSummaryResponse {
   upcomingDeadlines: ReminderItemDto[];
   conflictAlerts: ReminderItemDto[];
   todayReviewTopics: ReminderItemDto[];
+  hiddenCount: number;
 }
 
 export interface QaCitationDto {

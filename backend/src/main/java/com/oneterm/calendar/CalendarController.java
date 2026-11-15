@@ -40,9 +40,11 @@ public class CalendarController {
             new MediaType("text", "calendar", StandardCharsets.UTF_8);
 
     private final CalendarService calendarService;
+    private final ReminderService reminderService;
 
-    public CalendarController(CalendarService calendarService) {
+    public CalendarController(CalendarService calendarService, ReminderService reminderService) {
         this.calendarService = calendarService;
+        this.reminderService = reminderService;
     }
 
     @GetMapping("/overview")
@@ -57,7 +59,27 @@ public class CalendarController {
     public ResponseEntity<RemindersSummaryResponse> getReminders(
             @RequestParam(name = "referenceDate", required = false) String referenceDate
     ) {
-        return ResponseEntity.ok(calendarService.getReminders(referenceDate));
+        return ResponseEntity.ok(reminderService.getReminders(referenceDate));
+    }
+
+    @PostMapping("/reminders/{itemId}/dismiss")
+    public ResponseEntity<Map<String, Object>> dismissReminder(@PathVariable("itemId") String itemId) {
+        reminderService.dismiss(itemId);
+        return ResponseEntity.ok(Map.of("success", true));
+    }
+
+    @PostMapping("/reminders/{itemId}/snooze")
+    public ResponseEntity<Map<String, Object>> snoozeReminder(
+            @PathVariable("itemId") String itemId,
+            @RequestParam(name = "minutes", defaultValue = "60") int minutes
+    ) {
+        reminderService.snooze(itemId, minutes);
+        return ResponseEntity.ok(Map.of("success", true, "minutes", minutes));
+    }
+
+    @PostMapping("/reminders/restore")
+    public ResponseEntity<Map<String, Object>> restoreReminders() {
+        return ResponseEntity.ok(Map.of("success", true, "restored", reminderService.restoreAll()));
     }
 
     @GetMapping("/conflicts")
@@ -118,8 +140,14 @@ public class CalendarController {
     }
 
     @GetMapping(value = "/export.ics", produces = "text/calendar;charset=UTF-8")
-    public ResponseEntity<String> exportIcs() {
-        String icsContent = calendarService.exportUserCalendarIcs();
+    public ResponseEntity<String> exportIcs(
+            @RequestParam(name = "examLeadMinutes", required = false) Integer examLeadMinutes,
+            @RequestParam(name = "deadlineLeadMinutes", required = false) Integer deadlineLeadMinutes,
+            @RequestParam(name = "classLeadMinutes", required = false) Integer classLeadMinutes
+    ) {
+        String icsContent = calendarService.exportUserCalendarIcs(
+                com.oneterm.calendar.core.IcsExporter.AlarmPrefs.of(examLeadMinutes, deadlineLeadMinutes, classLeadMinutes)
+        );
         return ResponseEntity.ok()
                 .contentType(TEXT_CALENDAR_UTF8)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"oneterm-calendar.ics\"")
