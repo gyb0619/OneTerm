@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oneterm.auth.AuthDtos.AvailableModelDto;
 import com.oneterm.auth.AuthDtos.LoginRequest;
 import com.oneterm.auth.AuthDtos.PreferredModelRequest;
+import com.oneterm.auth.AuthDtos.RegisterRequest;
 import com.oneterm.auth.AuthDtos.UserProfileResponse;
 import com.oneterm.common.BusinessException;
 import com.oneterm.common.CurrentUser;
@@ -17,6 +18,7 @@ import com.oneterm.llm.MockVisualizationPresets;
 import com.oneterm.llm.RoutingLlmGateway;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -41,6 +43,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @Service
 public class AuthService {
@@ -50,6 +53,9 @@ public class AuthService {
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final int LOCK_MINUTES = 10;
     private static final int DEFAULT_DAILY_LIMIT = 100000;
+    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[\\p{L}\\p{N}_.-]{2,32}$");
+    private static final Pattern HAS_LETTER_PATTERN = Pattern.compile("[A-Za-z]");
+    private static final Pattern HAS_DIGIT_PATTERN = Pattern.compile("[0-9]");
 
     private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
@@ -142,6 +148,66 @@ public class AuthService {
         CurrentUser currentUser = new CurrentUser(user.id(), user.username(), user.role(), user.dailyTokenLimit());
         establishSession(currentUser, httpRequest);
         return buildUserProfileResponse(user.id());
+    }
+
+    /**
+     * 自助注册普通用户账号（强制最小权限 USER、默认额度 100000），并立即建立已轮换 ID 的安全会话。
+     */
+    @Transactional
+    public UserProfileResponse register(RegisterRequest request, HttpServletRequest httpRequest) {
+        if (request == null || request.username() == null || request.password() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "用户名与密码不能为空");
+        }
+
+        String username = request.username().trim();
+        if (!USERNAME_PATTERN.matcher(username).matches()) {
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "用户名需为 2 至 32 位，仅支持中英文、数字及下划线、短横线、点号"
+            );
+        }
+        if ("admin".equalsIgnoreCase(username)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该用户名为系统保留名称，请更换其他用户名");
+        }
+
+        String password = request.password();
+        if (password.length() < 8 || password.length() > 64) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码长度需在 8 至 64 位之间");
+        }
+        if (!HAS_LETTER_PATTERN.matcher(password).find() || !HAS_DIGIT_PATTERN.matcher(password).find()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码需同时包含至少 1 个英文字母和 1 个数字");
+        }
+
+        Integer existingCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE LOWER(username) = LOWER(?)",
+                Integer.class,
+                username
+        );
+        if (existingCount != null && existingCount > 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该用户名已被注册，请更换用户名");
+        }
+
+        String passwordHash = passwordEncoder.encode(password);
+        KeyHolder keyHolder = new GeneratedKeyHolder();
+        try {
+            jdbcTemplate.update(connection -> {
+                PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO users (username, password_hash, role, enabled, daily_token_limit, failed_count) VALUES (?, ?, 'USER', 1, ?, 0)",
+                        Statement.RETURN_GENERATED_KEYS
+                );
+                ps.setString(1, username);
+                ps.setString(2, passwordHash);
+                ps.setInt(3, DEFAULT_DAILY_LIMIT);
+                return ps;
+            }, keyHolder);
+        } catch (DataIntegrityViolationException ex) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该用户名已被注册，请更换用户名");
+        }
+
+        long userId = keyHolder.getKey() != null ? keyHolder.getKey().longValue() : 0L;
+        CurrentUser currentUser = new CurrentUser(userId, username, "USER", DEFAULT_DAILY_LIMIT);
+        establishSession(currentUser, httpRequest);
+        return buildUserProfileResponse(userId);
     }
 
     public void logout(HttpServletRequest httpRequest) {

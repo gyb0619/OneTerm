@@ -69,7 +69,9 @@ public class SecurityConfig {
                         .csrfTokenRequestHandler(requestHandler)
                         .ignoringRequestMatchers(request -> {
                             String uri = request.getRequestURI();
-                            if (uri != null && (uri.endsWith("/api/auth/login") || uri.endsWith("/api/auth/demo-load"))) {
+                            if (uri != null && (uri.endsWith("/api/auth/login")
+                                    || uri.endsWith("/api/auth/register")
+                                    || uri.endsWith("/api/auth/demo-load"))) {
                                 return true;
                             }
                             if (request.getHeader("X-XSRF-TOKEN") != null) {
@@ -94,7 +96,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/api/auth/login", "/api/auth/demo-load").permitAll()
+                        .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/demo-load").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll()

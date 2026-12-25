@@ -160,6 +160,17 @@ body.oneterm-modal-open #root {
   animation: toastSlideIn 0.22s cubic-bezier(0.25, 1, 0.5, 1) forwards;
 }
 
+/* 仅在用户交互离开或提交校验后展示输入框错误态，避免页面加载时过早报错 */
+.auth-field-input:user-invalid {
+  border-color: #e11d48;
+  background-color: #fff1f2;
+}
+
+.auth-field-input:user-invalid:focus {
+  border-color: #e11d48;
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.16);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-toast-in {
     animation: none;

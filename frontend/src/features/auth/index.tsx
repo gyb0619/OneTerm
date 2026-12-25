@@ -2,17 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   GraduationCap,
-  Sparkles,
   Lock,
   User,
   AlertTriangle,
   CheckCircle2,
   LogOut,
-  Cpu,
   ArrowRight,
   ShieldAlert,
   ShieldCheck,
   Loader2,
+  Eye,
+  EyeOff,
+  UserPlus,
 } from 'lucide-react';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { useAppStore } from '../../shared/store/useAppStore';
@@ -20,20 +21,38 @@ import { useToastStore } from '../../shared/store/useToastStore';
 import { CustomSelect } from '../../shared/components/CustomSelect';
 import type { AvailableModelDto, UserProfileResponse } from '../../shared/types/api';
 
+type AuthMode = 'login' | 'register';
+
 export const AuthPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser, setCurrentUser } = useAppStore();
   const pushToast = useToastStore((s) => s.pushToast);
 
+  const [mode, setMode] = useState<AuthMode>('login');
   const [username, setUsername] = useState('示例信息');
   const [password, setPassword] = useState('Demo@123456');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  const [regUsername, setRegUsername] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+
   const [loadingLogin, setLoadingLogin] = useState(false);
+  const [loadingRegister, setLoadingRegister] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [models, setModels] = useState<AvailableModelDto[]>([]);
   const [switchingModel, setSwitchingModel] = useState(false);
+
+  const switchMode = (nextMode: AuthMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setErrorMsg(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -95,6 +114,52 @@ export const AuthPage: React.FC = () => {
     }
   };
 
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+
+    const trimmedName = regUsername.trim();
+    if (!/^[\p{L}\p{N}_.-]{2,32}$/u.test(trimmedName)) {
+      setErrorMsg('用户名需为 2 至 32 位，仅支持中英文、数字及下划线、短横线、点号');
+      return;
+    }
+    if (trimmedName.toLowerCase() === 'admin') {
+      setErrorMsg('该用户名为系统保留名称，请更换其他用户名');
+      return;
+    }
+    if (regPassword.length < 8 || regPassword.length > 64) {
+      setErrorMsg('密码长度需在 8 至 64 位之间');
+      return;
+    }
+    if (!/[A-Za-z]/.test(regPassword) || !/[0-9]/.test(regPassword)) {
+      setErrorMsg('密码需同时包含至少 1 个英文字母和 1 个数字');
+      return;
+    }
+
+    setLoadingRegister(true);
+    try {
+      const profile = await httpClient.post<UserProfileResponse>('/api/auth/register', {
+        username: trimmedName,
+        password: regPassword,
+      });
+      setCurrentUser(profile);
+      setSuccessMsg(`注册成功，欢迎你，${profile.username}！正在进入独立日程空间...`);
+      pushToast({ variant: 'success', message: '注册成功，已自动登录' });
+      navigate('/calendar');
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setErrorCode(err.code);
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg('注册请求异常，请检查网络连接');
+      }
+    } finally {
+      setLoadingRegister(false);
+    }
+  };
+
 
   const handleLogout = async () => {
     try {
@@ -136,6 +201,46 @@ export const AuthPage: React.FC = () => {
             <GraduationCap className="w-6 h-6" />
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">一学期 OneTerm</h1>
+          <p className="text-xs text-slate-500">一学期，一张图</p>
+        </div>
+
+        {/* 登录 / 注册分段切换 */}
+        <div
+          role="tablist"
+          aria-label="账号操作切换"
+          className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200/70"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-login"
+            aria-selected={mode === 'login'}
+            aria-controls="panel-login"
+            onClick={() => switchMode('login')}
+            className={`py-2 px-3 rounded-lg text-xs font-medium transition-all duration-200 ${
+              mode === 'login'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            账号登录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-register"
+            aria-selected={mode === 'register'}
+            aria-controls="panel-register"
+            onClick={() => switchMode('register')}
+            className={`py-2 px-3 rounded-lg text-xs font-medium transition-all duration-200 flex items-center justify-center gap-1.5 ${
+              mode === 'register'
+                ? 'bg-white text-teal-700 shadow-sm'
+                : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            注册新账号
+          </button>
         </div>
 
         {/* 错误提示 */}
@@ -168,59 +273,188 @@ export const AuthPage: React.FC = () => {
           </div>
         )}
 
-        {/* 登录表单 */}
-        <form onSubmit={handleLogin} className="space-y-3.5">
-          <div>
-            <label
-              htmlFor="login-username"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              用户名
-            </label>
-            <div className="relative">
-              <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                id="login-username"
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="admin 或用户账号"
-                autoComplete="username"
-                className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              密码
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                id="login-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="请输入密码"
-                autoComplete="current-password"
-                className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loadingLogin}
-            className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+        {mode === 'login' ? (
+          /* 登录表单 */
+          <form
+            key="login-form"
+            id="panel-login"
+            role="tabpanel"
+            aria-labelledby="tab-login"
+            onSubmit={handleLogin}
+            className="space-y-3.5"
           >
-            {loadingLogin ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-            {loadingLogin ? '验证中...' : '登录'}
-          </button>
-        </form>
+            <div>
+              <label
+                htmlFor="login-username"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                用户名
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="login-username"
+                  name="username"
+                  type="text"
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="示例信息 或 已注册账号"
+                  autoComplete="username"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  {...({ autocorrect: 'off' } as Record<string, string>)}
+                  enterKeyHint="next"
+                  className="auth-field-input w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                密码
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="login-password"
+                  name="password"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="请输入密码"
+                  autoComplete="current-password"
+                  enterKeyHint="done"
+                  className="auth-field-input w-full pl-9 pr-9 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPassword((prev) => !prev)}
+                  aria-label={showLoginPassword ? '隐藏密码' : '显示密码'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded"
+                >
+                  {showLoginPassword ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loadingLogin}
+              className="w-full py-2.5 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-medium text-xs shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+            >
+              {loadingLogin ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              {loadingLogin ? '验证中...' : '登录'}
+            </button>
+          </form>
+        ) : (
+          /* 自助注册表单 */
+          <form
+            key="register-form"
+            id="panel-register"
+            role="tabpanel"
+            aria-labelledby="tab-register"
+            onSubmit={handleRegister}
+            className="space-y-3.5"
+          >
+            <div>
+              <label
+                htmlFor="register-username"
+                className="block text-xs font-medium text-slate-700 mb-0.5"
+              >
+                新用户名
+              </label>
+              <span id="register-username-hint" className="block text-[11px] text-slate-500 mb-1.5">
+                2 至 32 位中英文、数字或 _ - .（不可使用保留名 admin）
+              </span>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="register-username"
+                  name="new-username"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={32}
+                  value={regUsername}
+                  onChange={(e) => setRegUsername(e.target.value)}
+                  placeholder="例如：ai_2502_lin"
+                  autoComplete="username"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  {...({ autocorrect: 'off' } as Record<string, string>)}
+                  enterKeyHint="next"
+                  aria-describedby="register-username-hint"
+                  className="auth-field-input w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="register-password"
+                className="block text-xs font-medium text-slate-700 mb-0.5"
+              >
+                设置密码
+              </label>
+              <span id="register-password-hint" className="block text-[11px] text-slate-500 mb-1.5">
+                8 至 64 位，须同时包含至少 1 个英文字母和 1 个数字
+              </span>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="register-password"
+                  name="new-password"
+                  type={showRegPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  maxLength={64}
+                  pattern="(?=.*[A-Za-z])(?=.*\d).{8,64}"
+                  value={regPassword}
+                  onChange={(e) => setRegPassword(e.target.value)}
+                  placeholder="请输入至少 8 位包含字母与数字的密码"
+                  autoComplete="new-password"
+                  enterKeyHint="done"
+                  aria-describedby="register-password-hint"
+                  className="auth-field-input w-full pl-9 pr-9 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRegPassword((prev) => !prev)}
+                  aria-label={showRegPassword ? '隐藏密码' : '显示密码'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded"
+                >
+                  {showRegPassword ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loadingRegister}
+              className="w-full py-2.5 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-medium text-xs shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+            >
+              {loadingRegister ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
+              {loadingRegister ? '创建账号中...' : '注册并进入'}
+            </button>
+
+            <p className="text-[11px] text-slate-500 text-center leading-relaxed bg-slate-50 border border-slate-200/70 rounded-lg px-3 py-2">
+              新注册账号拥有独立个人日程空间与 100,000 每日 Token 额度（普通用户权限）
+            </p>
+          </form>
+        )}
 
         {/* 当前登录状态卡片（若已登录） */}
         {currentUser && (
