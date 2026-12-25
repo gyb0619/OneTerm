@@ -1,5 +1,6 @@
 package com.oneterm.calendar.dto;
 
+import com.oneterm.llm.TokenUsage;
 import java.util.List;
 
 /**
@@ -8,6 +9,13 @@ import java.util.List;
 public record SuggestCourseTopicsResponse(
         Long eventId,
         String courseName,
-        List<String> topics
+        List<String> topics,
+        TokenUsage usage
 ) {
+    /**
+     * 兼容不含 Token 用量信息的历史构造。
+     */
+    public SuggestCourseTopicsResponse(Long eventId, String courseName, List<String> topics) {
+        this(eventId, courseName, topics, null);
+    }
 }

@@ -188,6 +188,16 @@ public class CalendarRepository {
         );
     }
 
+    public int updateEventTime(long eventId, long userId, String startTime, String endTime) {
+        return jdbcTemplate.update(
+                "UPDATE events SET start_time = ?, end_time = ? WHERE id = ? AND user_id = ?",
+                startTime,
+                endTime,
+                eventId,
+                userId
+        );
+    }
+
     public int deleteReviewTopicByIdAndUserId(long topicId, long userId) {
         return jdbcTemplate.update(
                 "DELETE FROM review_topics WHERE id = ? AND user_id = ?",

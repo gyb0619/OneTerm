@@ -1,10 +1,14 @@
 package com.oneterm.calendar;
 
+import com.oneterm.calendar.dto.ApplyConflictResolutionRequest;
 import com.oneterm.calendar.dto.BatchCreateReviewTopicsRequest;
+import com.oneterm.calendar.dto.CalendarEventDto;
 import com.oneterm.calendar.dto.CalendarOverviewResponse;
 import com.oneterm.calendar.dto.ConflictPairDto;
 import com.oneterm.calendar.dto.CreateReviewTopicRequest;
 import com.oneterm.calendar.dto.RemindersSummaryResponse;
+import com.oneterm.calendar.dto.ResolveConflictRequest;
+import com.oneterm.calendar.dto.ResolveConflictResponse;
 import com.oneterm.calendar.dto.ReviewTopicDto;
 import com.oneterm.calendar.dto.ScheduleReviewTopicsRequest;
 import com.oneterm.calendar.dto.SuggestCourseTopicsRequest;
@@ -57,9 +61,10 @@ public class CalendarController {
 
     @GetMapping("/reminders")
     public ResponseEntity<RemindersSummaryResponse> getReminders(
-            @RequestParam(name = "referenceDate", required = false) String referenceDate
+            @RequestParam(name = "referenceDate", required = false) String referenceDate,
+            @RequestParam(name = "smartFallback", defaultValue = "false") boolean smartFallback
     ) {
-        return ResponseEntity.ok(reminderService.getReminders(referenceDate));
+        return ResponseEntity.ok(reminderService.getReminders(referenceDate, smartFallback));
     }
 
     @PostMapping("/reminders/{itemId}/dismiss")
@@ -85,6 +90,20 @@ public class CalendarController {
     @GetMapping("/conflicts")
     public ResponseEntity<List<ConflictPairDto>> getConflicts() {
         return ResponseEntity.ok(calendarService.getConflicts());
+    }
+
+    @PostMapping("/conflicts/resolve")
+    public ResponseEntity<ResolveConflictResponse> resolveConflict(
+            @RequestBody(required = false) ResolveConflictRequest request
+    ) {
+        return ResponseEntity.ok(calendarService.resolveConflict(request));
+    }
+
+    @PostMapping("/conflicts/apply")
+    public ResponseEntity<CalendarEventDto> applyConflictResolution(
+            @RequestBody(required = false) ApplyConflictResolutionRequest request
+    ) {
+        return ResponseEntity.ok(calendarService.applyConflictResolution(request));
     }
 
     @GetMapping("/review-topics")

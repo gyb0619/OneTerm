@@ -63,6 +63,13 @@ public class ReminderService {
      * 智能教务提醒中心：自动聚合今日日程、临期考试倒计时、临期截止、时间冲突预警与今日复习待办。
      */
     public RemindersSummaryResponse getReminders(String referenceDateRaw) {
+        return getReminders(referenceDateRaw, false);
+    }
+
+    /**
+     * 智能教务提醒中心（支持在当前日期无待处理提醒且用户已有日程时自动回退到最优锚点日期）。
+     */
+    public RemindersSummaryResponse getReminders(String referenceDateRaw, boolean smartFallback) {
         long userId = currentUserProvider.requireCurrentUserId();
         List<CalendarEventDto> events = calendarRepository.findEventsByUserId(userId);
         List<ReviewTopicDto> reviewTopics = calendarRepository.findReviewTopicsByUserId(userId, null);
@@ -71,15 +78,58 @@ public class ReminderService {
         // 1. 基准时间：默认使用 Asia/Shanghai 的当前时刻；演示/调试可通过 referenceDate 显式指定
         ZonedDateTime nowRef = ZonedDateTime.now(clock);
         LocalDate refDate = nowRef.toLocalDate();
-        if (referenceDateRaw != null && !referenceDateRaw.isBlank()) {
+        boolean explicitRef = referenceDateRaw != null && !referenceDateRaw.isBlank();
+        if (explicitRef) {
             try {
                 refDate = LocalDate.parse(referenceDateRaw.trim());
                 nowRef = refDate.atStartOfDay(CalendarTimeUtils.SHANGHAI_ZONE);
             } catch (Exception ignored) {
+                explicitRef = false;
             }
         }
-        final ZonedDateTime now = nowRef;
-        final LocalDate effectiveRefDate = refDate;
+
+        RemindersSummaryResponse primary = buildSummary(userId, events, reviewTopics, conflicts, nowRef, refDate);
+        if (smartFallback && !explicitRef && primary.totalCount() == 0 && !events.isEmpty()) {
+            LocalDate anchorDate = resolveBestAnchorDate(events, conflicts);
+            if (anchorDate != null && !anchorDate.equals(refDate)) {
+                ZonedDateTime anchorNow = anchorDate.atStartOfDay(CalendarTimeUtils.SHANGHAI_ZONE);
+                RemindersSummaryResponse fallback = buildSummary(userId, events, reviewTopics, conflicts, anchorNow, anchorDate);
+                if (fallback.totalCount() > 0) {
+                    return fallback;
+                }
+            }
+        }
+        return primary;
+    }
+
+    private LocalDate resolveBestAnchorDate(List<CalendarEventDto> events, List<ConflictPairDto> conflicts) {
+        if (!conflicts.isEmpty()) {
+            try {
+                return CalendarTimeUtils.parseLocalDate(conflicts.get(0).overlapStart());
+            } catch (Exception ignored) {
+            }
+        }
+        return events.stream()
+                .map(e -> {
+                    try {
+                        return CalendarTimeUtils.parseLocalDate(e.startTime());
+                    } catch (Exception ex) {
+                        return null;
+                    }
+                })
+                .filter(java.util.Objects::nonNull)
+                .min(LocalDate::compareTo)
+                .orElse(null);
+    }
+
+    private RemindersSummaryResponse buildSummary(
+            long userId,
+            List<CalendarEventDto> events,
+            List<ReviewTopicDto> reviewTopics,
+            List<ConflictPairDto> conflicts,
+            ZonedDateTime now,
+            LocalDate effectiveRefDate
+    ) {
         String refDateStr = effectiveRefDate.toString();
 
         // 2. 今日日程提醒

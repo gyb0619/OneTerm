@@ -4,14 +4,19 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oneterm.calendar.core.CalendarTimeUtils;
 import com.oneterm.calendar.core.ConflictDetector;
+import com.oneterm.calendar.core.ConflictFreeSlotFinder;
 import com.oneterm.calendar.core.IcsExporter;
 import com.oneterm.calendar.core.ReviewPathScheduler;
 import com.oneterm.calendar.core.WorkloadCalculator;
+import com.oneterm.calendar.dto.ApplyConflictResolutionRequest;
 import com.oneterm.calendar.dto.BatchCreateReviewTopicsRequest;
 import com.oneterm.calendar.dto.CalendarEventDto;
 import com.oneterm.calendar.dto.CalendarOverviewResponse;
 import com.oneterm.calendar.dto.ConflictPairDto;
+import com.oneterm.calendar.dto.ConflictResolutionOptionDto;
 import com.oneterm.calendar.dto.CreateReviewTopicRequest;
+import com.oneterm.calendar.dto.ResolveConflictRequest;
+import com.oneterm.calendar.dto.ResolveConflictResponse;
 import com.oneterm.calendar.dto.ReviewTopicDto;
 import com.oneterm.calendar.dto.ScheduleReviewTopicsRequest;
 import com.oneterm.calendar.dto.SuggestCourseTopicsRequest;
@@ -20,6 +25,8 @@ import com.oneterm.calendar.dto.UpdateReviewTopicRequest;
 import com.oneterm.common.BusinessException;
 import com.oneterm.common.CurrentUserProvider;
 import com.oneterm.common.ErrorCode;
+import com.oneterm.extract.dto.EventInputDto;
+import com.oneterm.extract.service.EventService;
 import com.oneterm.llm.ChatMessage;
 import com.oneterm.llm.ChatResult;
 import com.oneterm.llm.LlmGateway;
@@ -45,9 +52,19 @@ public class CalendarService {
     private final CurrentUserProvider currentUserProvider;
     private final LlmGateway llmGateway;
     private final ObjectMapper objectMapper;
+    private final EventService eventService;
 
     public CalendarService(CalendarRepository calendarRepository, CurrentUserProvider currentUserProvider) {
-        this(calendarRepository, currentUserProvider, null, new ObjectMapper());
+        this(calendarRepository, currentUserProvider, null, new ObjectMapper(), null);
+    }
+
+    public CalendarService(
+            CalendarRepository calendarRepository,
+            CurrentUserProvider currentUserProvider,
+            LlmGateway llmGateway,
+            ObjectMapper objectMapper
+    ) {
+        this(calendarRepository, currentUserProvider, llmGateway, objectMapper, null);
     }
 
     @Autowired
@@ -55,12 +72,14 @@ public class CalendarService {
             CalendarRepository calendarRepository,
             CurrentUserProvider currentUserProvider,
             @Autowired(required = false) LlmGateway llmGateway,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Autowired(required = false) EventService eventService
     ) {
         this.calendarRepository = calendarRepository;
         this.currentUserProvider = currentUserProvider;
         this.llmGateway = llmGateway;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.eventService = eventService;
     }
 
     public CalendarOverviewResponse getOverview(String semesterStartRaw, String semesterEndRaw) {
@@ -95,6 +114,286 @@ public class CalendarService {
         long userId = currentUserProvider.requireCurrentUserId();
         List<CalendarEventDto> events = calendarRepository.findEventsByUserId(userId);
         return ConflictDetector.detectConflicts(events);
+    }
+
+    /**
+     * 智能分析指定冲突对并给出 2 套可执行调解方案（结合无冲突空闲时段查找与优先级评估）。
+     */
+    public ResolveConflictResponse resolveConflict(ResolveConflictRequest request) {
+        long userId = currentUserProvider.requireCurrentUserId();
+        if (request == null || request.eventAId() == null || request.eventBId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请指定冲突双方事件 ID");
+        }
+        if (request.eventAId().equals(request.eventBId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "冲突事件不能为同一条日程");
+        }
+
+        CalendarEventDto eventA = calendarRepository.findEventByIdAndUserId(request.eventAId(), userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "冲突事件不存在或无权访问"));
+        CalendarEventDto eventB = calendarRepository.findEventByIdAndUserId(request.eventBId(), userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "冲突事件不存在或无权访问"));
+
+        List<CalendarEventDto> allEvents = calendarRepository.findEventsByUserId(userId);
+        ConflictFreeSlotFinder.MovableChoice choice = ConflictFreeSlotFinder.chooseMovableEvent(eventA, eventB);
+        List<ConflictFreeSlotFinder.FreeSlot> freeSlots = ConflictFreeSlotFinder.findFreeSlots(choice.movableEvent(), allEvents, 3);
+
+        ResolveConflictResponse fallback = buildDeterministicResolution(eventA, eventB, choice, freeSlots);
+
+        if (llmGateway != null && !llmGateway.isMockMode()) {
+            ResolveConflictResponse llmEnhanced = tryResolveWithLlm(userId, eventA, eventB, choice, freeSlots, fallback);
+            if (llmEnhanced != null) {
+                return llmEnhanced;
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * 一键应用冲突改期方案并同步更新 RAG 向量切片（强制校验 user_id 隔离）。
+     */
+    @Transactional
+    public CalendarEventDto applyConflictResolution(ApplyConflictResolutionRequest request) {
+        long userId = currentUserProvider.requireCurrentUserId();
+        if (request == null || request.targetEventId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择需要调整时间的日程");
+        }
+        ZonedDateTime newStart;
+        ZonedDateTime newEnd;
+        try {
+            newStart = CalendarTimeUtils.parseShanghaiDateTime(request.newStartTime());
+            newEnd = CalendarTimeUtils.parseShanghaiDateTime(request.newEndTime());
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "改期时间格式不合法，应为 ISO 8601 时间戳");
+        }
+        if (!newStart.isBefore(newEnd)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "结束时间必须晚于开始时间");
+        }
+
+        String formattedStart = CalendarTimeUtils.formatShanghaiDateTime(newStart);
+        String formattedEnd = CalendarTimeUtils.formatShanghaiDateTime(newEnd);
+
+        CalendarEventDto existing = calendarRepository.findEventByIdAndUserId(request.targetEventId(), userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "目标日程不存在或无权修改"));
+
+        if (eventService != null) {
+            EventInputDto input = new EventInputDto(
+                    existing.type(),
+                    existing.title(),
+                    formattedStart,
+                    formattedEnd,
+                    existing.location(),
+                    existing.courseName(),
+                    existing.sourceText() != null ? existing.sourceText() : existing.title()
+            );
+            eventService.updateEvent(userId, existing.id(), input);
+        } else {
+            int updated = calendarRepository.updateEventTime(existing.id(), userId, formattedStart, formattedEnd);
+            if (updated == 0) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "目标日程不存在或无权修改");
+            }
+        }
+
+        return calendarRepository.findEventByIdAndUserId(existing.id(), userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.INTERNAL_ERROR, "读取改期后的日程失败"));
+    }
+
+    private ResolveConflictResponse buildDeterministicResolution(
+            CalendarEventDto eventA,
+            CalendarEventDto eventB,
+            ConflictFreeSlotFinder.MovableChoice choice,
+            List<ConflictFreeSlotFinder.FreeSlot> freeSlots
+    ) {
+        CalendarEventDto movable = choice.movableEvent();
+        CalendarEventDto fixed = choice.fixedEvent();
+        String movableTypeLabel = ConflictFreeSlotFinder.eventTypeLabel(movable.type());
+        String fixedTypeLabel = ConflictFreeSlotFinder.eventTypeLabel(fixed.type());
+
+        String summary = String.format(
+                "优先级评估：「%s」（%s，优先级 %d）高于「%s」（%s，优先级 %d），建议保留前者原时段，调整后者或发送协调说明。",
+                fixed.title(), fixedTypeLabel, choice.fixedPriority(),
+                movable.title(), movableTypeLabel, choice.movablePriority()
+        );
+
+        String leaveText = buildLeaveMessage(movable, fixed, freeSlots);
+        List<ConflictResolutionOptionDto> options = new ArrayList<>();
+
+        if (!freeSlots.isEmpty()) {
+            ConflictFreeSlotFinder.FreeSlot slot1 = freeSlots.get(0);
+            options.add(new ConflictResolutionOptionDto(
+                    "opt-reschedule-1",
+                    "顺延调整至空闲时段：" + slot1.label(),
+                    "RESCHEDULE",
+                    "将「" + movable.title() + "」改期至 " + slot1.label() + "，经区间校验与本周其他日程零重叠。",
+                    movable.id(),
+                    movable.title(),
+                    slot1.startTime(),
+                    slot1.endTime(),
+                    null,
+                    true
+            ));
+        }
+
+        if (freeSlots.size() >= 2) {
+            ConflictFreeSlotFinder.FreeSlot slot2 = freeSlots.get(1);
+            options.add(new ConflictResolutionOptionDto(
+                    "opt-reschedule-2",
+                    "备选空闲时段：" + slot2.label(),
+                    "RESCHEDULE",
+                    "如首选时段不便，可改期至 " + slot2.label() + "（同样与全部现有日程零冲突）。",
+                    movable.id(),
+                    movable.title(),
+                    slot2.startTime(),
+                    slot2.endTime(),
+                    null,
+                    false
+            ));
+        } else {
+            options.add(new ConflictResolutionOptionDto(
+                    "opt-leave",
+                    "生成请假/调课协调说明",
+                    "LEAVE_REQUEST",
+                    "若「" + movable.title() + "」时间固定无法自行改期，可直接复制以下说明发送给任课老师或组织者。",
+                    movable.id(),
+                    movable.title(),
+                    null,
+                    null,
+                    leaveText,
+                    options.isEmpty()
+            ));
+        }
+
+        // 确保同时提供一份可直接复制的协调请假文案作为兜底参考（若已有两个改期则附加为第 3 项，否则已在上方）
+        if (options.size() == 2 && "RESCHEDULE".equals(options.get(1).strategyType())) {
+            options.add(new ConflictResolutionOptionDto(
+                    "opt-leave",
+                    "保留现状并发送请假协调说明",
+                    "LEAVE_REQUEST",
+                    "若该时段无法改期，可一键复制规范说明与教师或负责人沟通。",
+                    movable.id(),
+                    movable.title(),
+                    null,
+                    null,
+                    leaveText,
+                    false
+            ));
+        }
+
+        return new ResolveConflictResponse(eventA.id(), eventB.id(), summary, options);
+    }
+
+    private String buildLeaveMessage(
+            CalendarEventDto movable,
+            CalendarEventDto fixed,
+            List<ConflictFreeSlotFinder.FreeSlot> freeSlots
+    ) {
+        String slotHint = freeSlots.isEmpty()
+                ? "其他空闲教学时段"
+                : freeSlots.get(0).label();
+        String movableTime = formatCompactRange(movable.startTime(), movable.endTime());
+        String fixedTime = formatCompactRange(fixed.startTime(), fixed.endTime());
+        return String.format(
+                "老师/负责人您好，我在 %s 安排的「%s」与 %s 的「%s」存在时间冲突。因后者考核/安排优先级较高无法调整，申请协调将「%s」调至 %s 或予以请假报备，烦请确认，谢谢。",
+                movableTime, movable.title(),
+                fixedTime, fixed.title(),
+                movable.title(), slotHint
+        );
+    }
+
+    private String formatCompactRange(String startRaw, String endRaw) {
+        try {
+            ZonedDateTime st = CalendarTimeUtils.parseShanghaiDateTime(startRaw);
+            ZonedDateTime et = CalendarTimeUtils.parseShanghaiDateTime(endRaw);
+            return String.format("%02d-%02d %02d:%02d-%02d:%02d",
+                    st.getMonthValue(), st.getDayOfMonth(),
+                    st.getHour(), st.getMinute(), et.getHour(), et.getMinute());
+        } catch (IllegalArgumentException ex) {
+            return startRaw;
+        }
+    }
+
+    private ResolveConflictResponse tryResolveWithLlm(
+            long userId,
+            CalendarEventDto eventA,
+            CalendarEventDto eventB,
+            ConflictFreeSlotFinder.MovableChoice choice,
+            List<ConflictFreeSlotFinder.FreeSlot> freeSlots,
+            ResolveConflictResponse fallback
+    ) {
+        try {
+            String slotsJson = objectMapper.writeValueAsString(freeSlots);
+            List<ChatMessage> messages = List.of(
+                    ChatMessage.system("""
+                            你是高校教务日程冲突调解助手。请严格基于输入的冲突事件、优先级及真实空闲时间槽输出 JSON 对象：
+                            {"analysisSummary":"一句话说明冲突权衡结论","recommendedReason":"给首选改期方案的一句理由","leaveMessage":"80字内礼貌规范的请假或调课协调说明"}
+                            要求：严禁输出 Markdown 代码块，严禁虚构空闲时段，禁止包含任何表情符号。
+                            """),
+                    ChatMessage.user(String.format(
+                            "固定事件：%s（%s，%s~%s）；可挪动事件：%s（%s，%s~%s）；真实无冲突槽位：%s",
+                            choice.fixedEvent().title(), choice.fixedEvent().type(),
+                            choice.fixedEvent().startTime(), choice.fixedEvent().endTime(),
+                            choice.movableEvent().title(), choice.movableEvent().type(),
+                            choice.movableEvent().startTime(), choice.movableEvent().endTime(),
+                            slotsJson
+                    ))
+            );
+            ChatResult res = llmGateway.chat(userId, "conflict_resolve", messages);
+            if (res == null || res.content() == null || res.content().isBlank()) {
+                return null;
+            }
+            String json = stripJsonFence(res.content());
+            var node = objectMapper.readTree(json);
+            String summary = node.path("analysisSummary").asText(fallback.analysisSummary());
+            String recReason = node.path("recommendedReason").asText("");
+            String leaveMsg = node.path("leaveMessage").asText("");
+
+            List<ConflictResolutionOptionDto> enhanced = new ArrayList<>();
+            for (ConflictResolutionOptionDto opt : fallback.options()) {
+                if (opt.recommended() && !recReason.isBlank()) {
+                    enhanced.add(new ConflictResolutionOptionDto(
+                            opt.id(), opt.title(), opt.strategyType(), recReason,
+                            opt.targetEventId(), opt.targetEventTitle(),
+                            opt.proposedStartTime(), opt.proposedEndTime(), opt.leaveMessage(), true
+                    ));
+                } else if ("LEAVE_REQUEST".equals(opt.strategyType()) && !leaveMsg.isBlank()) {
+                    enhanced.add(new ConflictResolutionOptionDto(
+                            opt.id(), opt.title(), opt.strategyType(), opt.description(),
+                            opt.targetEventId(), opt.targetEventTitle(),
+                            opt.proposedStartTime(), opt.proposedEndTime(), leaveMsg, opt.recommended()
+                    ));
+                } else {
+                    enhanced.add(opt);
+                }
+            }
+            return new ResolveConflictResponse(
+                    eventA.id(),
+                    eventB.id(),
+                    summary,
+                    enhanced,
+                    res.usage() != null ? res.usage() : new com.oneterm.llm.TokenUsage(0, 0)
+            );
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String stripJsonFence(String raw) {
+        String s = raw.trim();
+        if (s.startsWith("```")) {
+            int firstNl = s.indexOf('\n');
+            if (firstNl > 0) {
+                s = s.substring(firstNl + 1);
+            }
+            int lastFence = s.lastIndexOf("```");
+            if (lastFence >= 0) {
+                s = s.substring(0, lastFence);
+            }
+        }
+        int start = s.indexOf('{');
+        int end = s.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+            return s.substring(start, end + 1).trim();
+        }
+        return s.trim();
     }
 
     public List<ReviewTopicDto> getReviewTopics(Long eventId) {
@@ -159,8 +458,8 @@ public class CalendarService {
             courseName = "专业核心课程";
         }
 
-        List<String> topics = generateTopicsForCourse(userId, courseName, eventDetail);
-        return new SuggestCourseTopicsResponse(eventId, courseName, topics);
+        TopicGenerationResult generated = generateTopicsForCourse(userId, courseName, eventDetail);
+        return new SuggestCourseTopicsResponse(eventId, courseName, generated.topics(), generated.usage());
     }
 
     /**
@@ -187,8 +486,12 @@ public class CalendarService {
         return calendarRepository.findReviewTopicsByUserId(userId, null);
     }
 
-    private List<String> generateTopicsForCourse(long userId, String courseName, String eventDetail) {
+    private record TopicGenerationResult(List<String> topics, com.oneterm.llm.TokenUsage usage) {
+    }
+
+    private TopicGenerationResult generateTopicsForCourse(long userId, String courseName, String eventDetail) {
         // 1. 若大模型网关可用且未强制离线，尝试让模型梳理考点细点大纲
+        com.oneterm.llm.TokenUsage consumed = new com.oneterm.llm.TokenUsage(0, 0);
         if (llmGateway != null) {
             try {
                 List<ChatMessage> messages = List.of(
@@ -202,10 +505,13 @@ public class CalendarService {
                         ChatMessage.user("请为《" + courseName + "》生成全套考点细点清单。" + (eventDetail.isBlank() ? "" : " 课程考查背景：" + eventDetail))
                 );
                 ChatResult res = llmGateway.chat(userId, "chat", messages);
+                if (res != null && res.usage() != null) {
+                    consumed = res.usage();
+                }
                 if (res != null && res.content() != null && !res.content().isBlank()) {
                     List<String> parsed = parseTopicJsonArray(res.content());
                     if (parsed != null && !parsed.isEmpty()) {
-                        return parsed;
+                        return new TopicGenerationResult(parsed, consumed);
                     }
                 }
             } catch (Exception ignored) {
@@ -214,7 +520,7 @@ public class CalendarService {
         }
 
         // 2. 高质量内置知识点细点体系库（针对常见高校计算机骨干科目）
-        return getPresetCourseTopics(courseName);
+        return new TopicGenerationResult(getPresetCourseTopics(courseName), consumed);
     }
 
     private List<String> getPresetCourseTopics(String rawCourseName) {

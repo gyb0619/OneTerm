@@ -128,6 +128,27 @@ class ReminderServiceTest {
         assertEquals(15, IcsExporter.AlarmPrefs.of(null, null, null).classLeadMinutes());
     }
 
+    @Test
+    @DisplayName("跨月无提醒时 smartFallback 自动回退至最早冲突所在日期以保证首屏提醒与冲突一致")
+    void shouldSmartFallbackToEarliestConflictDate() {
+        event(10, "course", "实验课", "2026-11-04T14:00:00+08:00", "2026-11-04T16:00:00+08:00");
+        event(11, "exam", "随堂测验", "2026-11-04T15:00:00+08:00", "2026-11-04T17:00:00+08:00");
+        // 模拟 12 月底评委评审
+        ReminderService decService = new ReminderService(
+                new CalendarRepository(jdbc),
+                () -> new CurrentUser(7L, "u7", "USER", 100000),
+                new ReminderStateRepository(jdbc),
+                Clock.fixed(Instant.parse("2026-12-25T04:00:00Z"), CalendarTimeUtils.SHANGHAI_ZONE)
+        );
+        RemindersSummaryResponse raw = decService.getReminders(null, false);
+        assertEquals(0, raw.totalCount());
+
+        RemindersSummaryResponse fallback = decService.getReminders(null, true);
+        assertEquals("2026-11-04", fallback.referenceDate());
+        assertEquals(1, fallback.conflictAlerts().size());
+        assertTrue(fallback.totalCount() >= 2);
+    }
+
     private static Path resolve(String name) {
         Path direct = Path.of("backend/src/main/resources/db/migration/" + name);
         return Files.exists(direct) ? direct : Path.of("src/main/resources/db/migration/" + name);
