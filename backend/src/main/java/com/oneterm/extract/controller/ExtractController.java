@@ -6,6 +6,7 @@ import com.oneterm.common.ErrorCode;
 import com.oneterm.extract.dto.FileExtractResponse;
 import com.oneterm.extract.dto.StreamExtractRequest;
 import com.oneterm.extract.service.ExtractService;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.concurrent.Executor;
+
 /**
  * 教务文件导入解析与大模型流式事件抽取控制器。
  */
@@ -25,10 +28,16 @@ public class ExtractController {
 
     private final ExtractService extractService;
     private final CurrentUserProvider currentUserProvider;
+    private final Executor sseTaskExecutor;
 
-    public ExtractController(ExtractService extractService, CurrentUserProvider currentUserProvider) {
+    public ExtractController(
+            ExtractService extractService,
+            CurrentUserProvider currentUserProvider,
+            @Qualifier("sseTaskExecutor") Executor sseTaskExecutor
+    ) {
         this.extractService = extractService;
         this.currentUserProvider = currentUserProvider;
+        this.sseTaskExecutor = sseTaskExecutor;
     }
 
     /**
@@ -71,7 +80,8 @@ public class ExtractController {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "待抽取的教务文本不能为空");
         }
         SseEmitter emitter = new SseEmitter(180_000L);
-        extractService.streamExtract(userId, request.text(), emitter);
+        String text = request.text();
+        sseTaskExecutor.execute(() -> extractService.streamExtract(userId, text, emitter));
         return emitter;
     }
 }

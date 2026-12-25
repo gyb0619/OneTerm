@@ -82,6 +82,7 @@ public class ExtractService {
                 return new FileExtractResponse(safeFileName, lowerName.endsWith(".xls") ? "xls" : "xlsx", text);
             }
             if (isSupportedImageExtension(lowerName)) {
+                validateImageMagicBytes(bytes);
                 String mimeType = resolveImageMimeType(lowerName, contentType);
                 ChatResult ocrResult = llmGateway.extractTextFromImage(userId, bytes, mimeType, VISION_OCR_PROMPT);
                 String extracted = (ocrResult != null && ocrResult.content() != null)
@@ -90,7 +91,12 @@ public class ExtractService {
                 if (extracted.isEmpty()) {
                     throw new BusinessException(ErrorCode.LLM_UPSTREAM_ERROR, "识图模型未能从图片中提取出有效文字");
                 }
-                return new FileExtractResponse(safeFileName, "image", extracted);
+                return new FileExtractResponse(
+                        safeFileName,
+                        "image",
+                        extracted,
+                        ocrResult != null ? ocrResult.usage() : null
+                );
             }
         } catch (BusinessException e) {
             throw e;
@@ -240,6 +246,30 @@ public class ExtractService {
                 || lowerName.endsWith(".webp");
     }
 
+    /**
+     * 通过文件头魔数校验真实图片格式（支持 PNG / JPEG / WebP），拦截伪造后缀的非图片文件。
+     */
+    private static void validateImageMagicBytes(byte[] bytes) {
+        boolean isPng = bytes.length >= 4
+                && (bytes[0] & 0xFF) == 0x89
+                && bytes[1] == 0x50
+                && bytes[2] == 0x4E
+                && bytes[3] == 0x47;
+        boolean isJpeg = bytes.length >= 3
+                && (bytes[0] & 0xFF) == 0xFF
+                && (bytes[1] & 0xFF) == 0xD8
+                && (bytes[2] & 0xFF) == 0xFF;
+        boolean isWebp = bytes.length >= 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+        if (!isPng && !isJpeg && !isWebp) {
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "上传的图片文件内容损坏或与支持的 PNG/JPEG/WebP 格式不匹配"
+            );
+        }
+    }
+
     private static String resolveImageMimeType(String lowerName, String contentType) {
         if (contentType != null && contentType.startsWith("image/")) {
             return contentType;
@@ -269,6 +299,8 @@ public class ExtractService {
             }
         } else {
             java.nio.file.Path[] candidates = {
+                    java.nio.file.Path.of("demo-launcher/dataset/timetable-sample.xlsx"),
+                    java.nio.file.Path.of("../demo-launcher/dataset/timetable-sample.xlsx"),
                     java.nio.file.Path.of("demo-launcher/dataset/timetable-sample.xls"),
                     java.nio.file.Path.of("../demo-launcher/dataset/timetable-sample.xls"),
                     java.nio.file.Path.of("data/计算机(中加)2501课表 - 修改.xls"),

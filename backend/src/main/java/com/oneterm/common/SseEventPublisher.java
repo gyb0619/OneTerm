@@ -41,26 +41,54 @@ public class SseEventPublisher {
                 "promptTokens", promptTokens,
                 "completionTokens", completionTokens
         ));
-        sendEvent(emitter, "done", payload);
-        emitter.complete();
+        synchronized (emitter) {
+            sendEventLocked(emitter, "done", payload);
+            safeCompleteLocked(emitter);
+        }
     }
 
     public void sendError(SseEmitter emitter, ErrorCode code, String message) {
-        sendEvent(emitter, "error", Map.of(
+        Map<String, Object> payload = Map.of(
                 "code", code.name(),
                 "message", message != null ? message : code.getDefaultMessage()
-        ));
-        emitter.complete();
+        );
+        synchronized (emitter) {
+            sendEventLocked(emitter, "error", payload);
+            safeCompleteLocked(emitter);
+        }
     }
 
     private void sendEvent(SseEmitter emitter, String eventName, Object data) {
+        synchronized (emitter) {
+            sendEventLocked(emitter, eventName, data);
+        }
+    }
+
+    private void sendEventLocked(SseEmitter emitter, String eventName, Object data) {
         try {
             String json = objectMapper.writeValueAsString(data);
             emitter.send(SseEmitter.event()
                     .name(eventName)
                     .data(json, MediaType.APPLICATION_JSON));
-        } catch (IOException e) {
-            emitter.completeWithError(e);
+        } catch (IOException | IllegalStateException e) {
+            // 客户端提前断开或响应已提交时静默终止，避免虚拟线程抛出未捕获异常
+            safeCompleteWithErrorLocked(emitter, e);
+        }
+    }
+
+    private void safeCompleteLocked(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (IllegalStateException ignored) {
+            // 已完成或已超时，忽略重复关闭
+        }
+    }
+
+    private void safeCompleteWithErrorLocked(SseEmitter emitter, Throwable error) {
+        try {
+            emitter.completeWithError(error);
+        } catch (IllegalStateException ignored) {
+            // 已完成或已超时，忽略重复关闭
         }
     }
 }

@@ -27,6 +27,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -255,6 +260,67 @@ class VisualizeServiceTest {
                 () -> service.listVisualizations(null)
         );
         assertEquals(ErrorCode.UNAUTHORIZED, unauthEx.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("streamGenerate 应在虚拟线程上异步执行并立即返回 SseEmitter")
+    void shouldReturnEmitterImmediatelyOnVirtualThread() throws Exception {
+        CountDownLatch startedLatch = new CountDownLatch(1);
+        CountDownLatch releaseLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(1);
+        AtomicBoolean ranOnVirtualThread = new AtomicBoolean(false);
+        RecordingSseEventPublisher asyncPublisher = new RecordingSseEventPublisher() {
+            @Override
+            public void sendDone(SseEmitter emitter, Object result, int promptTokens, int completionTokens) {
+                super.sendDone(emitter, result, promptTokens, completionTokens);
+                doneLatch.countDown();
+            }
+
+            @Override
+            public void sendError(SseEmitter emitter, ErrorCode code, String message) {
+                super.sendError(emitter, code, message);
+                doneLatch.countDown();
+            }
+        };
+
+        LlmGateway slowGateway = new StubLlmGateway() {
+            @Override
+            public void streamChat(long userId, String kind, List<ChatMessage> messages, LlmStreamListener listener) {
+                ranOnVirtualThread.set(Thread.currentThread().isVirtual());
+                startedLatch.countDown();
+                try {
+                    releaseLatch.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                String html = MockVisualizationPresets.BUBBLE_SORT_HTML;
+                listener.onDelta(html);
+                listener.onComplete(new ChatResult(html, new TokenUsage(50, 80), "stub-vt", true));
+            }
+        };
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            VisualizeService service = new VisualizeService(
+                    repository,
+                    slowGateway,
+                    currentUserProvider,
+                    asyncPublisher,
+                    executor
+            );
+
+            long startNanos = System.nanoTime();
+            SseEmitter emitter = service.streamGenerate(new GenerateVisualizationRequest(null, null, "冒泡排序"));
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+            assertNotNull(emitter);
+            assertTrue(elapsedMs < 500, "streamGenerate 应在 500ms 内非阻塞返回，实际耗时: " + elapsedMs + "ms");
+            assertTrue(startedLatch.await(2, TimeUnit.SECONDS), "虚拟线程应启动流式生成");
+            assertTrue(ranOnVirtualThread.get(), "流式任务必须运行在 Java 21 虚拟线程中");
+
+            releaseLatch.countDown();
+            assertTrue(doneLatch.await(5, TimeUnit.SECONDS), "虚拟线程任务应在释放门闩后完成校验与入库");
+            assertNotNull(asyncPublisher.lastDoneResult);
+        }
     }
 
     private abstract static class StubLlmGateway implements LlmGateway {

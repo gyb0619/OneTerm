@@ -14,6 +14,8 @@ import com.oneterm.visualize.core.HtmlSandboxValidator.TopicValidationResult;
 import com.oneterm.visualize.core.HtmlSandboxValidator.ValidationResult;
 import com.oneterm.visualize.dto.GenerateVisualizationRequest;
 import com.oneterm.visualize.dto.VisualizationDto;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -26,6 +28,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,6 +50,7 @@ public class VisualizeService {
     private final CurrentUserProvider currentUserProvider;
     private final SseEventPublisher sseEventPublisher;
     private final HtmlSandboxValidator validator;
+    private final Executor sseTaskExecutor;
     private final String promptTemplate;
 
     public VisualizeService(
@@ -55,11 +59,23 @@ public class VisualizeService {
             CurrentUserProvider currentUserProvider,
             SseEventPublisher sseEventPublisher
     ) {
+        this(repository, llmGateway, currentUserProvider, sseEventPublisher, Runnable::run);
+    }
+
+    @Autowired
+    public VisualizeService(
+            VisualizationRepository repository,
+            LlmGateway llmGateway,
+            CurrentUserProvider currentUserProvider,
+            SseEventPublisher sseEventPublisher,
+            @Qualifier("sseTaskExecutor") Executor sseTaskExecutor
+    ) {
         this.repository = repository;
         this.llmGateway = llmGateway;
         this.currentUserProvider = currentUserProvider;
         this.sseEventPublisher = sseEventPublisher;
         this.validator = new HtmlSandboxValidator();
+        this.sseTaskExecutor = sseTaskExecutor != null ? sseTaskExecutor : Runnable::run;
         this.promptTemplate = loadPromptTemplate();
     }
 
@@ -89,20 +105,36 @@ public class VisualizeService {
         String contextDesc = repository.findEventContextDescription(userId, request.eventId(), resolvedTopicId);
 
         SseEmitter emitter = new SseEmitter(180_000L);
+        sseTaskExecutor.execute(() -> executeStreamGenerate(
+                userId,
+                resolvedTopicId,
+                normalizedTopic,
+                contextDesc,
+                emitter
+        ));
+        return emitter;
+    }
 
+    private void executeStreamGenerate(
+            long userId,
+            long resolvedTopicId,
+            String normalizedTopic,
+            String contextDesc,
+            SseEmitter emitter
+    ) {
         sseEventPublisher.sendProgress(
                 emitter,
                 "preparing",
                 1,
                 10,
-                "已加载提示词模板 " + PROMPT_VERSION + "，准备生成「" + normalizedTopic + "」交互式可视化"
+                "已完成提示词防注入边界隔离，准备生成「" + normalizedTopic + "」交互演示"
         );
 
         List<ChatMessage> firstMessages = buildMessages(normalizedTopic, contextDesc, null);
         AttemptOutcome firstAttempt = executeAttempt(userId, firstMessages, emitter);
         if (firstAttempt.error() != null) {
             handleStreamError(emitter, firstAttempt.error());
-            return emitter;
+            return;
         }
 
         sseEventPublisher.sendProgress(
@@ -110,7 +142,7 @@ public class VisualizeService {
                 "validating",
                 9,
                 10,
-                "正在执行 HTML 安全沙箱校验（100KB 体积上限与零外部网络请求检测）"
+                "正在执行零外链正则与 100KB 体积安全安检"
         );
         ValidationResult firstValidation = validator.validateHtml(firstAttempt.content());
 
@@ -123,14 +155,14 @@ public class VisualizeService {
                     PROMPT_VERSION,
                     nowShanghaiIso()
             );
-            sseEventPublisher.sendProgress(emitter, "completed", 10, 10, "安全沙箱校验通过，可视化已入库");
+            sseEventPublisher.sendProgress(emitter, "completed", 10, 10, "安全安检全部通过，已进入隔离沙箱渲染");
             sseEventPublisher.sendDone(
                     emitter,
                     saved,
                     firstAttempt.promptTokens(),
                     firstAttempt.completionTokens()
             );
-            return emitter;
+            return;
         }
 
         // 首次校验未通过，自动重试一次大模型生成
@@ -139,7 +171,7 @@ public class VisualizeService {
                 "retrying",
                 2,
                 10,
-                "首次生成未通过安全沙箱校验（" + firstValidation.reason() + "），正在自动重试一次..."
+                "已拦截违规内容（" + firstValidation.reason() + "），正在自动修正重试..."
         );
 
         List<ChatMessage> retryMessages = buildMessages(normalizedTopic, contextDesc, firstValidation.reason());
@@ -149,7 +181,7 @@ public class VisualizeService {
 
         if (secondAttempt.error() != null) {
             handleStreamError(emitter, secondAttempt.error());
-            return emitter;
+            return;
         }
 
         sseEventPublisher.sendProgress(
@@ -157,7 +189,7 @@ public class VisualizeService {
                 "validating",
                 9,
                 10,
-                "正在对重试生成的 HTML 执行安全沙箱校验"
+                "正在复核自动修正后的 HTML 零外链与体积约束"
         );
         ValidationResult secondValidation = validator.validateHtml(secondAttempt.content());
 
@@ -167,7 +199,7 @@ public class VisualizeService {
                     ErrorCode.VALIDATION_FAILED,
                     "可视化 HTML 安全沙箱校验未通过（已自动重试一次）：" + secondValidation.reason()
             );
-            return emitter;
+            return;
         }
 
         VisualizationDto saved = repository.insert(
@@ -178,9 +210,8 @@ public class VisualizeService {
                 PROMPT_VERSION,
                 nowShanghaiIso()
         );
-        sseEventPublisher.sendProgress(emitter, "completed", 10, 10, "重试后安全沙箱校验通过，可视化已入库");
+        sseEventPublisher.sendProgress(emitter, "completed", 10, 10, "自动修正后安检通过，已进入隔离沙箱渲染");
         sseEventPublisher.sendDone(emitter, saved, totalPromptTokens, totalCompletionTokens);
-        return emitter;
     }
 
     /**
