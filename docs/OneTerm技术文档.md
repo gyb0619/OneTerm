@@ -1,7 +1,7 @@
 # 一学期 OneTerm 技术参考文档
 
 **作品名称**：一学期 OneTerm（口号：一学期，一张图）  
-**交付版本**：`v1.0.0`（2026-12-25 终版，含 65 次细粒度 Git 提交演进）  
+**交付版本**：`v1.0.0`（2026-12-25 终版，含 66 次细粒度 Git 提交演进）  
 **开源仓库**：`https://github.com/gyb0619/OneTerm`  
 **技术栈**：React `18.3.1` + TypeScript `~5.6.2` + Vite `6.4` + Tailwind CSS `3.4` + Zustand `5.0` + ECharts `5.6` | Spring Boot `4.1.1` (JDK `21` 虚拟线程) + SQLite WAL + Flyway V1~V3 + Apache POI `5.4.0`  
 

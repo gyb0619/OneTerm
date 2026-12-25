@@ -55,5 +55,5 @@
 ## 第七段：自动化测试、离线评测基准与工程闭环总结（6:15 – 7:00）
 - **画面**：
   1. 终端实跑 `mvn -B -f backend/pom.xml test` 与 `npm --prefix frontend test`，特写定格实测输出：后端 **88 项运行 / 0 失败**（`1` 项 `assumeTrue` 防脆跳过）、`AuthAndSecurityTest 13/13`、`AiEvaluationBenchmarkTest` 恶意 HTML 拦截 **19/19 (100%)**、RAG 消融 Recall@3 **100%**（BM25 `0.937 ms` / 向量 `0.154 ms`）、200 事件压测 **30.73 ms**、前端 **5/5**；
-  2. 终端执行 `git log --oneline -n 25` 展示 **65 次细粒度提交**，切过管理后台 AES-256-GCM 脱敏密钥配置与 `OneTerm/` 三大规范交付目录，淡出至项目信息片尾卡（`github.com/gyb0619/OneTerm`）。
+  2. 终端执行 `git log --oneline -n 25` 展示 **66 次细粒度提交**，切过管理后台 AES-256-GCM 脱敏密钥配置与 `OneTerm/` 三大规范交付目录，淡出至项目信息片尾卡（`github.com/gyb0619/OneTerm`）。
 - **讲解要点**：总结 OneTerm 在实时停用/降权拦截、Session Fixation 轮换、CSRF 双 Cookie 核验、SSRF 协议与元数据防护（禁用重定向）、行级 `user_id` 隔离及零外网 10 分钟极速复现上的完整工程闭环。

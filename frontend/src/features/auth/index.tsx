@@ -201,7 +201,6 @@ export const AuthPage: React.FC = () => {
             <GraduationCap className="w-6 h-6" />
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">一学期 OneTerm</h1>
-          <p className="text-xs text-slate-500">一学期，一张图</p>
         </div>
 
         {/* 登录 / 注册分段切换 */}
@@ -299,7 +298,7 @@ export const AuthPage: React.FC = () => {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="示例信息 或 已注册账号"
+                  placeholder="请输入用户名"
                   autoComplete="username"
                   spellCheck={false}
                   autoCapitalize="none"
@@ -368,13 +367,10 @@ export const AuthPage: React.FC = () => {
             <div>
               <label
                 htmlFor="register-username"
-                className="block text-xs font-medium text-slate-700 mb-0.5"
+                className="block text-xs font-medium text-slate-700 mb-1"
               >
-                新用户名
+                用户名
               </label>
-              <span id="register-username-hint" className="block text-[11px] text-slate-500 mb-1.5">
-                2 至 32 位中英文、数字或 _ - .（不可使用保留名 admin）
-              </span>
               <div className="relative">
                 <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -386,13 +382,12 @@ export const AuthPage: React.FC = () => {
                   maxLength={32}
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
-                  placeholder="例如：ai_2502_lin"
+                  placeholder="2-32 位字符"
                   autoComplete="username"
                   spellCheck={false}
                   autoCapitalize="none"
                   {...({ autocorrect: 'off' } as Record<string, string>)}
                   enterKeyHint="next"
-                  aria-describedby="register-username-hint"
                   className="auth-field-input w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
                 />
               </div>
@@ -401,13 +396,10 @@ export const AuthPage: React.FC = () => {
             <div>
               <label
                 htmlFor="register-password"
-                className="block text-xs font-medium text-slate-700 mb-0.5"
+                className="block text-xs font-medium text-slate-700 mb-1"
               >
-                设置密码
+                密码
               </label>
-              <span id="register-password-hint" className="block text-[11px] text-slate-500 mb-1.5">
-                8 至 64 位，须同时包含至少 1 个英文字母和 1 个数字
-              </span>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -420,10 +412,9 @@ export const AuthPage: React.FC = () => {
                   pattern="(?=.*[A-Za-z])(?=.*\d).{8,64}"
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="请输入至少 8 位包含字母与数字的密码"
+                  placeholder="至少 8 位，含字母和数字"
                   autoComplete="new-password"
                   enterKeyHint="done"
-                  aria-describedby="register-password-hint"
                   className="auth-field-input w-full pl-9 pr-9 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-white transition-colors"
                 />
                 <button
@@ -446,13 +437,9 @@ export const AuthPage: React.FC = () => {
               disabled={loadingRegister}
               className="w-full py-2.5 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-medium text-xs shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-60"
             >
-              {loadingRegister ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-              {loadingRegister ? '创建账号中...' : '注册并进入'}
+              {loadingRegister ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              {loadingRegister ? '创建中...' : '注册'}
             </button>
-
-            <p className="text-[11px] text-slate-500 text-center leading-relaxed bg-slate-50 border border-slate-200/70 rounded-lg px-3 py-2">
-              新注册账号拥有独立个人日程空间与 100,000 每日 Token 额度（普通用户权限）
-            </p>
           </form>
         )}
 

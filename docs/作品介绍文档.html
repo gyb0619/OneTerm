@@ -177,7 +177,7 @@
     <div><strong>作品名称：</strong>一学期 OneTerm</div>
     <div><strong>作品口号：</strong>一学期，一张图</div>
     <div><strong>开源仓库：</strong>https://github.com/gyb0619/OneTerm</div>
-    <div><strong>演进记录：</strong>main 分支 · 65 次细粒度 Git 提交</div>
+    <div><strong>演进记录：</strong>main 分支 · 66 次细粒度 Git 提交</div>
     <div><strong>后端技术栈：</strong>Java 21 · Spring Boot 4.1.1 · SQLite · Flyway</div>
     <div><strong>前端技术栈：</strong>React 18.3 · TS 5.6 · Vite 6.4 · Tailwind · ECharts</div>
     <div><strong>预置体验账号：</strong>示例信息 / Demo@123456（ADMIN）</div>
@@ -489,14 +489,14 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
 
 <h1>七、项目原创性与细粒度演进记录说明</h1>
 <div class="callout"><b>从零构建声明</b>：本项目<b>并非在任何已有开源项目或他人代码基础上修改优化而来</b>，而是从零（0 &rarr; 1）完成需求定义（<code>docs/PRD.md</code>）、契约冻结（<code>docs/api/openapi.yaml</code>）、数据库迁移建模（<code>V1__init.sql ~ V3__reminder_state.sql</code>）、前后端全栈实现、离线评测基准与终审安全加固。</div>
-<p>开源仓库 <code>https://github.com/gyb0619/OneTerm</code>（<code>main</code> 分支）完整保留了 <b>65 次细粒度 Git 提交记录</b>，并在 <code>docs/prompts/</code> 与 <code>1.2_AI对话历史与Prompt快照/</code> 归档了 00~08 全套 Prompt 与对话链快照。</p>
+<p>开源仓库 <code>https://github.com/gyb0619/OneTerm</code>（<code>main</code> 分支）完整保留了 <b>66 次细粒度 Git 提交记录</b>，并在 <code>docs/prompts/</code> 与 <code>1.2_AI对话历史与Prompt快照/</code> 归档了 00~08 全套 Prompt 与对话链快照。</p>
 <table>
   <thead><tr><th style="width:22%">演进阶段</th><th style="width:16%">提交范围</th><th style="width:62%">代表性演进脉络</th></tr></thead>
   <tbody>
     <tr><td><b>阶段 0：契约与骨架</b></td><td>第 1 ~ 10 次</td><td><code>556eea0</code> PRD 与主控 Prompt &rarr; <code>611f08d</code> OpenAPI 3.0 &rarr; <code>248dd1c</code> Flyway 骨架 &rarr; <code>a2e1ea2</code> LlmGateway 与 Mock。</td></tr>
     <tr><td><b>阶段 1：五子代理并行</b></td><td>第 11 ~ 29 次</td><td>抽取、日历纯算法核、RAG 检索、HTML 沙箱、AES-256-GCM 管理路由独立落地并附单测。</td></tr>
     <tr><td><b>阶段 2：集成与体验打磨</b></td><td>第 30 ~ 53 次</td><td>集成联调、SQLite 死锁修复、RAG 基准时间注入、Portal 弹窗根治、提醒体系与 <code>jlink</code> 发行包。</td></tr>
-    <tr><td><b>国赛冲刺与安全终审</b></td><td>第 54 ~ 65 次</td><td>虚拟线程 SSE、冲突智能调解、思考链与动作卡片、DeepSeek 视觉与 190 条数据集、统一顶层交互组件、13 项安全/Bug 根治、评测基准、自助注册双模式门户及文档与最终压缩包同步。</td></tr>
+    <tr><td><b>国赛冲刺与安全终审</b></td><td>第 54 ~ 66 次</td><td>虚拟线程 SSE、冲突智能调解、思考链与动作卡片、DeepSeek 视觉与 190 条数据集、统一顶层交互组件、13 项安全/Bug 根治、评测基准、自助注册双模式极简门户及文档与最终压缩包同步。</td></tr>
   </tbody>
 </table>
 </body>
