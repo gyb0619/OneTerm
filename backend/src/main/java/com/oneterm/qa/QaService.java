@@ -12,6 +12,7 @@ import com.oneterm.llm.ChatResult;
 import com.oneterm.llm.LlmGateway;
 import com.oneterm.llm.LlmStreamListener;
 import com.oneterm.llm.TokenUsage;
+import com.oneterm.qa.core.QaActionParser;
 import com.oneterm.qa.core.Retriever;
 import com.oneterm.qa.core.Retriever.ChunkRecord;
 import com.oneterm.qa.core.Retriever.RetrievalResult;
@@ -19,6 +20,8 @@ import com.oneterm.qa.core.Retriever.ScoredChunk;
 import com.oneterm.qa.core.TextChunker;
 import com.oneterm.qa.core.TextChunker.EventSource;
 import com.oneterm.qa.core.TextChunker.TextChunk;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +35,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 
 /**
  * 教务 RAG 问答核心业务服务。
@@ -48,6 +52,7 @@ public class QaService {
     private final CurrentUserProvider currentUserProvider;
     private final SseEventPublisher sseEventPublisher;
     private final ObjectMapper objectMapper;
+    private final Executor sseTaskExecutor;
     private final String promptTemplate;
 
     public QaService(
@@ -57,11 +62,24 @@ public class QaService {
             SseEventPublisher sseEventPublisher,
             ObjectMapper objectMapper
     ) {
+        this(jdbcTemplate, llmGateway, currentUserProvider, sseEventPublisher, objectMapper, Runnable::run);
+    }
+
+    @Autowired
+    public QaService(
+            JdbcTemplate jdbcTemplate,
+            LlmGateway llmGateway,
+            CurrentUserProvider currentUserProvider,
+            SseEventPublisher sseEventPublisher,
+            ObjectMapper objectMapper,
+            @Qualifier("sseTaskExecutor") Executor sseTaskExecutor
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.llmGateway = llmGateway;
         this.currentUserProvider = currentUserProvider;
         this.sseEventPublisher = sseEventPublisher;
         this.objectMapper = objectMapper;
+        this.sseTaskExecutor = sseTaskExecutor != null ? sseTaskExecutor : Runnable::run;
         this.promptTemplate = loadPromptTemplate();
     }
 
@@ -86,12 +104,14 @@ public class QaService {
 
         boolean embeddingActive = llmGateway.hasActiveEmbeddingModel();
         String mode = embeddingActive ? Retriever.MODE_EMBEDDING : Retriever.MODE_BM25;
+        int tokensUsed = 0;
 
         for (TextChunk chunk : chunks) {
             byte[] embeddingBlob = null;
             if (embeddingActive) {
                 float[] vec = llmGateway.embed(userId, chunk.text());
                 embeddingBlob = VectorUtils.toFloat32Blob(vec);
+                tokensUsed += TokenUsage.estimateCount(chunk.text());
             }
             jdbcTemplate.update(
                     "INSERT INTO chunks (user_id, text, embedding, event_id) VALUES (?, ?, ?, ?)",
@@ -102,7 +122,7 @@ public class QaService {
             );
         }
 
-        return new QaIndexResponse(chunks.size(), mode);
+        return new QaIndexResponse(chunks.size(), mode, tokensUsed);
     }
 
     /**
@@ -115,7 +135,7 @@ public class QaService {
         }
         String question = request.question().trim();
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
-        executeStreamAsk(userId, question, emitter);
+        sseTaskExecutor.execute(() -> executeStreamAsk(userId, question, emitter));
         return emitter;
     }
 
@@ -124,6 +144,16 @@ public class QaService {
      */
     public void executeStreamAsk(long userId, String question, SseEmitter emitter) {
         try {
+            ZonedDateTime nowShanghai = ZonedDateTime.now(ZoneId.of("Asia/Shanghai"));
+            String dateLabel = nowShanghai.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            sseEventPublisher.sendProgress(
+                    emitter,
+                    "time_anchor",
+                    1,
+                    4,
+                    "已注入系统基准时间：" + dateLabel + "（Asia/Shanghai）"
+            );
+
             ensureUserChunksIndexedIfNeeded(userId);
 
             List<ChunkRecord> candidates = loadUserChunks(userId);
@@ -152,9 +182,17 @@ public class QaService {
             sseEventPublisher.sendProgress(
                     emitter,
                     "retrieving",
-                    1,
                     2,
+                    4,
                     "已完成" + modeLabel + "，命中 " + citations.size() + " 条教务原文片段"
+            );
+
+            sseEventPublisher.sendProgress(
+                    emitter,
+                    "reasoning",
+                    3,
+                    4,
+                    "正在结合日程优先级、时间冲突与操作意图进行推理"
             );
 
             String systemPrompt = renderPrompt(retrievalResult.chunks(), question);
@@ -163,10 +201,23 @@ public class QaService {
                     ChatMessage.user(question)
             );
 
+            List<QaActionParser.EventBrief> userEventBriefs = loadUserEventBriefs(userId);
+
+            sseEventPublisher.sendProgress(
+                    emitter,
+                    "generating",
+                    4,
+                    4,
+                    "正在流式生成溯源回答与可执行操作建议"
+            );
+
             llmGateway.streamChat(userId, "qa", messages, new LlmStreamListener() {
                 @Override
                 public void onProgress(String step, int current, int total, String message) {
-                    sseEventPublisher.sendProgress(emitter, step, current, total, message);
+                    // 保留核心四阶段时间轴，避免底层 Mock 重复发送序号 1/2 干扰阶段展示
+                    if (!"retrieving".equals(step) && !"generating".equals(step)) {
+                        sseEventPublisher.sendProgress(emitter, step, current, total, message);
+                    }
                 }
 
                 @Override
@@ -177,14 +228,21 @@ public class QaService {
                 @Override
                 public void onComplete(ChatResult result) {
                     TokenUsage usage = result.usage() != null ? result.usage() : new TokenUsage(0, 0);
-                    QaAskResultDto askResult = new QaAskResultDto(
+                    QaActionParser.ParseResult parsed = QaActionParser.parseAndExtract(
                             result.content(),
+                            question,
+                            userEventBriefs,
+                            nowShanghai
+                    );
+                    QaAskResultDto askResult = new QaAskResultDto(
+                            parsed.cleanAnswer(),
                             retrievalResult.mode(),
-                            citations
+                            citations,
+                            parsed.actions()
                     );
 
                     // 问答历史自动持久化存储
-                    saveQaHistory(userId, question, result.content(), retrievalResult.mode(), citations);
+                    saveQaHistory(userId, question, parsed.cleanAnswer(), retrievalResult.mode(), citations);
 
                     sseEventPublisher.sendDone(
                             emitter,
@@ -360,6 +418,27 @@ public class QaService {
                         rs.getString("event_title"),
                         rs.getString("text"),
                         rs.getBytes("embedding")
+                ),
+                userId
+        );
+    }
+
+    private List<QaActionParser.EventBrief> loadUserEventBriefs(long userId) {
+        return jdbcTemplate.query(
+                """
+                SELECT id, type, title, start_time, end_time, location, course_name
+                FROM events
+                WHERE user_id = ?
+                ORDER BY start_time ASC, id ASC
+                """,
+                (rs, rowNum) -> new QaActionParser.EventBrief(
+                        rs.getLong("id"),
+                        rs.getString("type"),
+                        rs.getString("title"),
+                        rs.getString("start_time"),
+                        rs.getString("end_time"),
+                        rs.getString("location"),
+                        rs.getString("course_name")
                 ),
                 userId
         );

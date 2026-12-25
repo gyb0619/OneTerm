@@ -5,6 +5,13 @@ package com.oneterm.qa;
  */
 public record QaIndexResponse(
         int chunkCount,
-        String mode
+        String mode,
+        int tokensUsed
 ) {
+    /**
+     * 兼容不含 Token 用量的两参构造。
+     */
+    public QaIndexResponse(int chunkCount, String mode) {
+        this(chunkCount, mode, 0);
+    }
 }

@@ -2,6 +2,7 @@ package com.oneterm.qa;
 
 import com.oneterm.common.VectorUtils;
 import com.oneterm.llm.MockLlmGateway;
+import com.oneterm.qa.core.QaActionParser;
 import com.oneterm.qa.core.Retriever;
 import com.oneterm.qa.core.Retriever.ChunkRecord;
 import com.oneterm.qa.core.Retriever.RetrievalResult;
@@ -135,6 +136,35 @@ class QaCoreTest {
         assertTrue(tightResult.chunks().get(0).score() >= tightResult.chunks().get(1).score());
         assertTrue(tightResult.chunks().stream().anyMatch(c ->
                 c.eventTitle().contains("期末考试") || c.eventTitle().contains("截止") || c.eventTitle().contains("测验")));
+    }
+
+    @Test
+    void shouldParseAndStripProposedActionsAndExtractFallbackIntents() {
+        String raw = "已为您规划好时间。\n<proposed_actions>[{\"actionType\":\"CREATE_EVENT\",\"label\":\"新建讨论\",\"summary\":\"新增周四讨论\",\"eventType\":\"activity\",\"title\":\"算法小组讨论\",\"startTime\":\"2026-12-26T15:00:00+08:00\",\"endTime\":\"2026-12-26T16:30:00+08:00\",\"location\":\"线上会议\"}]</proposed_actions>";
+        QaActionParser.ParseResult parsed = QaActionParser.parseAndExtract(raw, "查询", List.of(), null);
+        assertEquals("已为您规划好时间。", parsed.cleanAnswer());
+        assertEquals(1, parsed.actions().size());
+        assertEquals("CREATE_EVENT", parsed.actions().get(0).actionType());
+        assertEquals("算法小组讨论", parsed.actions().get(0).title());
+
+        QaActionParser.ParseResult createFallback = QaActionParser.parseAndExtract(
+                "已为您生成建议",
+                "帮我新建一个明天下午 15:00-16:30 的课程小组讨论",
+                List.of(),
+                java.time.ZonedDateTime.parse("2026-12-25T10:00:00+08:00")
+        );
+        assertEquals(1, createFallback.actions().size());
+        assertEquals("CREATE_EVENT", createFallback.actions().get(0).actionType());
+        assertEquals("2026-12-26T15:00:00+08:00", createFallback.actions().get(0).startTime());
+
+        QaActionParser.ParseResult reviewFallback = QaActionParser.parseAndExtract(
+                "准备重排",
+                "帮我自动重排本学期考前复习计划",
+                List.of(),
+                null
+        );
+        assertEquals(1, reviewFallback.actions().size());
+        assertEquals("SCHEDULE_REVIEW", reviewFallback.actions().get(0).actionType());
     }
 
     private List<EventSource> buildSampleEvents() {

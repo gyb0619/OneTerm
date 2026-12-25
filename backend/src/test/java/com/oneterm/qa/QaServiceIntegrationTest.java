@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -129,13 +130,8 @@ class QaServiceIntegrationTest {
         );
         assertEquals(6, nonNullBlobs);
 
-        // 2. 提问「下周三有空吗？」并验证 SSE 流式输出与 Top-4 引用
-        MvcResult askWedResult = mockMvc.perform(post("/api/qa/ask/stream")
-                        .characterEncoding(StandardCharsets.UTF_8)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"下周三有空吗？\"}"))
-                .andExpect(status().isOk())
-                .andReturn();
+        // 2. 提问「下周三有空吗？」并验证 SSE 异步流式输出与 Top-4 引用
+        MvcResult askWedResult = performSsePost("/api/qa/ask/stream", "{\"question\":\"下周三有空吗？\"}");
 
         String sseBodyWed = askWedResult.getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertTrue(sseBodyWed.contains("event:progress") || sseBodyWed.contains("event: progress"));
@@ -155,12 +151,7 @@ class QaServiceIntegrationTest {
         assertFalse(citationsWed.get(0).get("eventTitle").asText().isBlank());
 
         // 3. 提问「期末前哪几门最紧？」验证能够检索出考试与作业截止引用
-        MvcResult askTightResult = mockMvc.perform(post("/api/qa/ask/stream")
-                        .characterEncoding(StandardCharsets.UTF_8)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"期末前哪几门最紧？\"}"))
-                .andExpect(status().isOk())
-                .andReturn();
+        MvcResult askTightResult = performSsePost("/api/qa/ask/stream", "{\"question\":\"期末前哪几门最紧？\"}");
 
         String sseBodyTight = askTightResult.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode doneTight = extractDoneEventData(sseBodyTight);
@@ -185,12 +176,7 @@ class QaServiceIntegrationTest {
         }
 
         // 此时 chunks 表为空，直接调用 /api/qa/ask/stream 应自动触发切片构建并降级为 bm25 检索
-        MvcResult askResult = mockMvc.perform(post("/api/qa/ask/stream")
-                        .characterEncoding(StandardCharsets.UTF_8)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"期末前哪几门最紧？\"}"))
-                .andExpect(status().isOk())
-                .andReturn();
+        MvcResult askResult = performSsePost("/api/qa/ask/stream", "{\"question\":\"期末前哪几门最紧？\"}");
 
         String sseBody = askResult.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode doneData = extractDoneEventData(sseBody);
@@ -211,12 +197,7 @@ class QaServiceIntegrationTest {
         authenticateAs(USER_A_ID, "qa_test_user_a");
         qaService.indexEventsForCurrentUser();
 
-        MvcResult askResult = mockMvc.perform(post("/api/qa/ask/stream")
-                        .characterEncoding(StandardCharsets.UTF_8)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"量子密码学终极机密考核在哪个教室？\"}"))
-                .andExpect(status().isOk())
-                .andReturn();
+        MvcResult askResult = performSsePost("/api/qa/ask/stream", "{\"question\":\"量子密码学终极机密考核在哪个教室？\"}");
 
         String sseBody = askResult.getResponse().getContentAsString(StandardCharsets.UTF_8);
         JsonNode doneData = extractDoneEventData(sseBody);
@@ -236,12 +217,8 @@ class QaServiceIntegrationTest {
         authenticateAs(USER_A_ID, "qa_test_user_a");
         qaService.indexEventsForCurrentUser();
 
-        // 1. 发起一次提问并完成 SSE 流式生成
-        mockMvc.perform(post("/api/qa/ask/stream")
-                        .characterEncoding(StandardCharsets.UTF_8)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"下周三上午有什么课？\"}"))
-                .andExpect(status().isOk());
+        // 1. 发起一次提问并完成 SSE 异步流式生成
+        performSsePost("/api/qa/ask/stream", "{\"question\":\"下周三上午有什么课？\"}");
 
         // 2. 查询历史记录 GET /api/qa/history
         MvcResult historyResult = mockMvc.perform(get("/api/qa/history"))
@@ -342,6 +319,21 @@ class QaServiceIntegrationTest {
                 """,
                 userId, type, title, startTime, endTime, location, courseName, sourceText
         );
+    }
+
+    private MvcResult performSsePost(String url, String body) throws Exception {
+        MvcResult mvcResult = mockMvc.perform(post(url)
+                        .characterEncoding(StandardCharsets.UTF_8)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andReturn();
+        if (mvcResult.getRequest().isAsyncStarted()) {
+            return mockMvc.perform(asyncDispatch(mvcResult))
+                    .andExpect(status().isOk())
+                    .andReturn();
+        }
+        return mvcResult;
     }
 
     private JsonNode extractDoneEventData(String rawSse) throws Exception {

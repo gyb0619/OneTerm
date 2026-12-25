@@ -8,6 +8,10 @@ import java.util.List;
 public record QaAskResultDto(
         String answer,
         String retrievalMode,
-        List<QaCitationDto> citations
+        List<QaCitationDto> citations,
+        List<QaActionDto> actions
 ) {
+    public QaAskResultDto(String answer, String retrievalMode, List<QaCitationDto> citations) {
+        this(answer, retrievalMode, citations, List.of());
+    }
 }
