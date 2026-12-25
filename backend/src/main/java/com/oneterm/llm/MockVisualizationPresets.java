@@ -197,9 +197,9 @@ public final class MockVisualizationPresets {
                   <div class="badge" id="clientState">CLOSED</div>
                 </div>
                 <div class="channel">
-                  <div class="packet" id="pkt1">① SYN=1, seq=x (100) ➔</div>
-                  <div class="packet" id="pkt2">⬅ ② SYN=1, ACK=1, seq=y (300), ack=x+1 (101)</div>
-                  <div class="packet" id="pkt3">③ ACK=1, seq=x+1 (101), ack=y+1 (301) ➔</div>
+                  <div class="packet" id="pkt1">1. SYN=1, seq=x (100) -&gt;</div>
+                  <div class="packet" id="pkt2">&lt;- 2. SYN=1, ACK=1, seq=y (300), ack=x+1 (101)</div>
+                  <div class="packet" id="pkt3">3. ACK=1, seq=x+1 (101), ack=y+1 (301) -&gt;</div>
                 </div>
                 <div class="node">
                   <div class="node-title">服务端 (Server)</div>
@@ -211,8 +211,8 @@ public final class MockVisualizationPresets {
             <script>
               const stages = [
                 { c: 'CLOSED', s: 'LISTEN', active: 0, desc: '阶段 0：服务端处于 LISTEN 被动监听状态，客户端准备发起连接。' },
-                { c: 'SYN_SENT', s: 'LISTEN ➔ SYN_RCVD', active: 1, desc: '第一次握手：客户端发送 SYN 报文（seq=100），进入 SYN_SENT 状态；服务端收到后进入 SYN_RCVD 状态。' },
-                { c: 'SYN_SENT ➔ ESTABLISHED', s: 'SYN_RCVD', active: 2, desc: '第二次握手：服务端回传 SYN+ACK 报文（seq=300, ack=101），确认客户端发送能力正常。' },
+                { c: 'SYN_SENT', s: 'LISTEN -> SYN_RCVD', active: 1, desc: '第一次握手：客户端发送 SYN 报文（seq=100），进入 SYN_SENT 状态；服务端收到后进入 SYN_RCVD 状态。' },
+                { c: 'SYN_SENT -> ESTABLISHED', s: 'SYN_RCVD', active: 2, desc: '第二次握手：服务端回传 SYN+ACK 报文（seq=300, ack=101），确认客户端发送能力正常。' },
                 { c: 'ESTABLISHED', s: 'ESTABLISHED', active: 3, desc: '第三次握手：客户端发送 ACK 报文（seq=101, ack=301），双方均进入 ESTABLISHED 状态，可开始传输应用数据！' }
               ];
               let cur = 0;

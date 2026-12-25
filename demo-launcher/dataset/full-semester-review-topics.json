@@ -1,0 +1,116 @@
+[
+  {
+    "courseName": "算法设计与分析",
+    "examTitle": "《算法设计与分析》期末考试",
+    "topic": "冒泡排序",
+    "plannedDate": "2026-12-25",
+    "done": 0,
+    "viz": "bubble"
+  },
+  {
+    "courseName": "算法设计与分析",
+    "examTitle": "《算法设计与分析》期末考试",
+    "topic": "分治策略与归并/快排复杂度分析",
+    "plannedDate": "2026-12-22",
+    "done": 1
+  },
+  {
+    "courseName": "算法设计与分析",
+    "examTitle": "《算法设计与分析》期末考试",
+    "topic": "动态规划：0-1背包状态转移方程",
+    "plannedDate": "2026-12-24",
+    "done": 0
+  },
+  {
+    "courseName": "算法设计与分析",
+    "examTitle": "《算法设计与分析》期末考试",
+    "topic": "贪心算法证明与 Dijkstra 最短路径",
+    "plannedDate": "2027-01-02",
+    "done": 0
+  },
+  {
+    "courseName": "计算机网络",
+    "examTitle": "《计算机网络》期末考试",
+    "topic": "TCP 三次握手",
+    "plannedDate": "2026-12-25",
+    "done": 0,
+    "viz": "tcp"
+  },
+  {
+    "courseName": "计算机网络",
+    "examTitle": "《计算机网络》期末考试",
+    "topic": "OSI七层模型与CIDR子网划分",
+    "plannedDate": "2026-12-21",
+    "done": 1
+  },
+  {
+    "courseName": "计算机网络",
+    "examTitle": "《计算机网络》期末考试",
+    "topic": "TCP滑动窗口与拥塞控制曲线",
+    "plannedDate": "2026-12-23",
+    "done": 0
+  },
+  {
+    "courseName": "计算机网络",
+    "examTitle": "《计算机网络》期末考试",
+    "topic": "OSPF路由协议与DNS递归解析",
+    "plannedDate": "2027-01-06",
+    "done": 0
+  },
+  {
+    "courseName": "操作系统",
+    "examTitle": "《操作系统》期末考试",
+    "topic": "进程同步信号量与生产者消费者",
+    "plannedDate": "2026-12-23",
+    "done": 1
+  },
+  {
+    "courseName": "操作系统",
+    "examTitle": "《操作系统》期末考试",
+    "topic": "死锁四个必要条件与银行家算法",
+    "plannedDate": "2027-01-07",
+    "done": 0
+  },
+  {
+    "courseName": "操作系统",
+    "examTitle": "《操作系统》期末考试",
+    "topic": "多级页表、TLB快表与LRU页面置换",
+    "plannedDate": "2027-01-09",
+    "done": 0
+  },
+  {
+    "courseName": "操作系统",
+    "examTitle": "《操作系统》期末考试",
+    "topic": "磁盘调度算法SSTF与SCAN对比",
+    "plannedDate": "2027-01-10",
+    "done": 0
+  },
+  {
+    "courseName": "数据库系统原理",
+    "examTitle": "《数据库系统原理》期末考试",
+    "topic": "复杂多表JOIN与GROUP BY分组聚合",
+    "plannedDate": "2027-01-03",
+    "done": 0
+  },
+  {
+    "courseName": "数据库系统原理",
+    "examTitle": "《数据库系统原理》期末考试",
+    "topic": "关系规范化：2NF、3NF与BCNF判定",
+    "plannedDate": "2027-01-10",
+    "done": 0
+  },
+  {
+    "courseName": "数据库系统原理",
+    "examTitle": "《数据库系统原理》期末考试",
+    "topic": "事务ACID特性与并发隔离级别",
+    "plannedDate": "2027-01-11",
+    "done": 0
+  },
+  {
+    "courseName": "数据库系统原理",
+    "examTitle": "《数据库系统原理》期末考试",
+    "topic": "B+树索引最左前缀与WAL日志恢复",
+    "plannedDate": "2027-01-12",
+    "done": 0
+  }
+]

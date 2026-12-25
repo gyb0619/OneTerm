@@ -74,6 +74,8 @@ public class RoutingLlmGateway implements LlmGateway {
         this.forceMock = forceMock;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
+                // 禁止自动跟随重定向，防止携带 Authorization 头的请求被转发至内网或其他域名
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
     }
 
@@ -407,21 +409,49 @@ public class RoutingLlmGateway implements LlmGateway {
         if (dbOverride != null) {
             return dbOverride;
         }
-        String key = getEnv("VISION_API", "VISION_API_KEY", "OPENAI_API_KEY");
-        if (key == null || key.isBlank()) {
-            return Optional.empty();
+        String visionKey = getEnv("VISION_API", "VISION_API_KEY");
+        if (visionKey != null && !visionKey.isBlank()) {
+            String baseUrl = getEnvOrDefault("https://api.deepseek.com", "VISION_BASE_URL");
+            String model = getEnvOrDefault("deepseek-flash", "VISION_MODEL");
+            return Optional.of(new LlmConfigRecord(
+                    ENV_MODEL_VISION_ID,
+                    "vision",
+                    "Vision (系统环境变量)",
+                    baseUrl,
+                    model,
+                    visionKey.trim(),
+                    true
+            ));
         }
-        String baseUrl = getEnvOrDefault("https://api.openai.com/v1", "VISION_BASE_URL", "OPENAI_BASE_URL");
-        String model = getEnvOrDefault("gpt-4o-mini", "VISION_MODEL", "OPENAI_MODEL");
-        return Optional.of(new LlmConfigRecord(
-                ENV_MODEL_VISION_ID,
-                "vision",
-                "Vision (系统环境变量)",
-                baseUrl,
-                model,
-                key.trim(),
-                true
-        ));
+        String deepSeekKey = getEnv("DEEPSEEK_API", "DEEPSEEK_API_KEY");
+        if (deepSeekKey != null && !deepSeekKey.isBlank()) {
+            String baseUrl = getEnvOrDefault("https://api.deepseek.com", "DEEPSEEK_VISION_BASE_URL", "DEEPSEEK_BASE_URL");
+            String model = getEnvOrDefault("deepseek-flash", "DEEPSEEK_VISION_MODEL", "VISION_MODEL");
+            return Optional.of(new LlmConfigRecord(
+                    ENV_MODEL_VISION_ID,
+                    "vision",
+                    "DeepSeek Vision (系统环境变量)",
+                    baseUrl,
+                    model,
+                    deepSeekKey.trim(),
+                    true
+            ));
+        }
+        String openAiKey = getEnv("OPENAI_API", "OPENAI_API_KEY");
+        if (openAiKey != null && !openAiKey.isBlank()) {
+            String baseUrl = getEnvOrDefault("https://api.openai.com/v1", "VISION_BASE_URL", "OPENAI_BASE_URL");
+            String model = getEnvOrDefault("gpt-4o-mini", "VISION_MODEL", "OPENAI_MODEL");
+            return Optional.of(new LlmConfigRecord(
+                    ENV_MODEL_VISION_ID,
+                    "vision",
+                    "OpenAI Vision (系统环境变量)",
+                    baseUrl,
+                    model,
+                    openAiKey.trim(),
+                    true
+            ));
+        }
+        return Optional.empty();
     }
 
     public Optional<LlmConfigRecord> getEmbeddingEnvConfig() {
@@ -479,7 +509,7 @@ public class RoutingLlmGateway implements LlmGateway {
             return getEnv("OPENAI_API", "OPENAI_API_KEY");
         }
         if (id == ENV_MODEL_VISION_ID) {
-            return getEnv("VISION_API", "VISION_API_KEY", "OPENAI_API_KEY");
+            return getEnv("VISION_API", "VISION_API_KEY", "DEEPSEEK_API", "DEEPSEEK_API_KEY", "OPENAI_API", "OPENAI_API_KEY");
         }
         if (id == ENV_MODEL_EMBEDDING_ID) {
             return getEnv("EMBEDDING_API", "EMBEDDING_API_KEY", "OPENAI_API_KEY");
@@ -637,10 +667,11 @@ public class RoutingLlmGateway implements LlmGateway {
                 : prompt;
 
         try {
+            // 按 DeepSeek 图像理解文档构造 OpenAI 兼容的 image_url + text 内容列表
             String base64DataUrl = "data:" + effectiveMime + ";base64," + Base64.getEncoder().encodeToString(imageBytes);
             List<Map<String, Object>> contentList = List.of(
-                    Map.of("type", "text", "text", effectivePrompt),
-                    Map.of("type", "image_url", "image_url", Map.of("url", base64DataUrl))
+                    Map.of("type", "image_url", "image_url", Map.of("url", base64DataUrl)),
+                    Map.of("type", "text", "text", effectivePrompt)
             );
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("model", config.model());
@@ -650,7 +681,7 @@ public class RoutingLlmGateway implements LlmGateway {
             String requestBody = objectMapper.writeValueAsString(payload);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(60))
+                    .timeout(Duration.ofSeconds(90))
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer " + apiKey)
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
@@ -658,7 +689,12 @@ public class RoutingLlmGateway implements LlmGateway {
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BusinessException(ErrorCode.LLM_UPSTREAM_ERROR, "识图模型服务调用失败 (HTTP " + response.statusCode() + ")");
+                String summary = sanitizeUpstreamError(response.body(), apiKey);
+                String detail = summary.isBlank() ? "" : ": " + summary;
+                throw new BusinessException(
+                        ErrorCode.LLM_UPSTREAM_ERROR,
+                        "识图模型服务调用失败 (HTTP " + response.statusCode() + ")" + detail
+                );
             }
 
             JsonNode root = objectMapper.readTree(response.body());
@@ -670,6 +706,17 @@ public class RoutingLlmGateway implements LlmGateway {
         } catch (Exception ex) {
             throw new BusinessException(ErrorCode.LLM_UPSTREAM_ERROR, "识图模型服务调用异常: " + ex.getMessage());
         }
+    }
+
+    private static String sanitizeUpstreamError(String rawBody, String apiKey) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return "";
+        }
+        String sanitized = rawBody.replaceAll("[\\r\\n]+", " ").trim();
+        if (apiKey != null && !apiKey.isBlank()) {
+            sanitized = sanitized.replace(apiKey, "***");
+        }
+        return sanitized.length() > 200 ? sanitized.substring(0, 200) + "..." : sanitized;
     }
 
     private EmbeddingCallResult executeRealEmbedding(LlmConfigRecord config, String text) {

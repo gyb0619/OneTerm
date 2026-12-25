@@ -115,9 +115,9 @@ function computeMockEmbedding(text) {
   }
   const normalized = text.toLowerCase();
   const keywords = [
-    '周三', '11-04', '有空', '算法设计与分析', '操作系统', '计算机网络',
-    '期末', '考试', '测验', '上机', '截止', '实验报告', '冒泡排序',
-    '三次握手', 'tcp', 'acm', '社团', '11-06', '11-11', '11-12', '11-13'
+    '周三', '12-25', '12-28', '12-30', '有空', '算法设计与分析', '操作系统', '计算机网络',
+    '数据库系统原理', '软件工程实践', '概率论', '期末', '考试', '测验', '上机', '截止',
+    '实验报告', '冒泡排序', '三次握手', 'tcp', '极客', '社团', '01-05', '01-08', '01-11', '01-13'
   ];
   for (let i = 0; i < keywords.length && i < EMBEDDING_DIM / 2; i++) {
     if (normalized.includes(keywords[i])) {
@@ -271,8 +271,11 @@ function seedDatabaseDirectly() {
     db.prepare('DELETE FROM chunks WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM events WHERE user_id = ?').run(userId);
 
-    // 4. 插入 9 项全拟造标准教务事件与向量切片
-    const eventsFile = path.resolve(projectRoot, config.demo?.sampleFiles?.structuredEvents || 'demo-launcher/dataset/expected-events.json');
+    // 4. 插入全学期拟造教务事件（2026-09-01 ~ 2027-01-15）与向量切片
+    const fullEventsPath = path.resolve(projectRoot, 'demo-launcher/dataset/full-semester-events.json');
+    const eventsFile = fs.existsSync(fullEventsPath)
+      ? fullEventsPath
+      : path.resolve(projectRoot, config.demo?.sampleFiles?.structuredEvents || 'demo-launcher/dataset/expected-events.json');
     const rawEvents = JSON.parse(fs.readFileSync(eventsFile, 'utf-8'));
 
     const insertEvent = db.prepare(`
@@ -305,27 +308,35 @@ function seedDatabaseDirectly() {
     }
 
     // 5. 写入分科考前复习知识点 (review_topics)
-    const algExam = insertedEvents.find((e) => e.type === 'exam' && e.title.includes('算法')) || insertedEvents[0];
-    const netExam = insertedEvents.find((e) => e.type === 'exam' && e.title.includes('计算机网络')) || insertedEvents[insertedEvents.length - 1];
-    const osExam = insertedEvents.find((e) => e.type === 'exam' && e.title.includes('操作系统'));
-
+    const fullTopicsPath = path.resolve(projectRoot, 'demo-launcher/dataset/full-semester-review-topics.json');
     const insertTopic = db.prepare(`
       INSERT INTO review_topics (user_id, event_id, topic, planned_date, done)
       VALUES (?, ?, ?, ?, ?)
     `);
 
-    const bubbleTopicId = insertTopic.run(userId, algExam.id, '冒泡排序', '2026-11-03', 0).lastInsertRowid;
-    const tcpTopicId = insertTopic.run(userId, netExam.id, 'TCP 三次握手', '2026-11-10', 0).lastInsertRowid;
+    let bubbleTopicId = null;
+    let tcpTopicId = null;
+    let topicCount = 0;
 
-    insertTopic.run(userId, algExam.id, '分治策略与归并/快排复杂度分析', '2026-11-02', 1);
-    insertTopic.run(userId, algExam.id, '动态规划与0-1背包状态转移', '2026-11-03', 0);
-    insertTopic.run(userId, algExam.id, '贪心算法核心证明与Dijkstra最短路径', '2026-11-04', 0);
-    insertTopic.run(userId, netExam.id, 'OSI七层参考模型与TCP/IP体系结构', '2026-11-09', 0);
-    insertTopic.run(userId, netExam.id, 'TCP滑动窗口协议与流量/拥塞控制', '2026-11-11', 0);
-    insertTopic.run(userId, netExam.id, 'DNS域名解析与HTTPS对称加密握手', '2026-11-12', 0);
-    if (osExam) {
-      insertTopic.run(userId, osExam.id, '虚拟内存管理与LRU页面置换算法', '2026-11-05', 0);
-      insertTopic.run(userId, osExam.id, '死锁产生的四个必要条件与银行家算法', '2026-11-06', 0);
+    if (fs.existsSync(fullTopicsPath)) {
+      const rawTopics = JSON.parse(fs.readFileSync(fullTopicsPath, 'utf-8'));
+      for (const rt of rawTopics) {
+        const matchedEvent =
+          insertedEvents.find((e) => e.title === rt.examTitle) ||
+          insertedEvents.find((e) => e.type === 'exam' && e.courseName === rt.courseName) ||
+          insertedEvents.find((e) => e.courseName === rt.courseName) ||
+          insertedEvents[0];
+        const tid = insertTopic.run(userId, matchedEvent.id, rt.topic, rt.plannedDate || null, rt.done ? 1 : 0).lastInsertRowid;
+        topicCount += 1;
+        if (rt.viz === 'bubble') bubbleTopicId = tid;
+        if (rt.viz === 'tcp') tcpTopicId = tid;
+      }
+    } else {
+      const algExam = insertedEvents.find((e) => e.type === 'exam' && e.title.includes('算法')) || insertedEvents[0];
+      const netExam = insertedEvents.find((e) => e.type === 'exam' && e.title.includes('计算机网络')) || insertedEvents[insertedEvents.length - 1];
+      bubbleTopicId = insertTopic.run(userId, algExam.id, '冒泡排序', '2026-12-25', 0).lastInsertRowid;
+      tcpTopicId = insertTopic.run(userId, netExam.id, 'TCP 三次握手', '2026-12-25', 0).lastInsertRowid;
+      topicCount = 2;
     }
 
     // 6. 写入交互式可视化仿真 (visualizations)
@@ -340,14 +351,14 @@ function seedDatabaseDirectly() {
       INSERT INTO visualizations (user_id, topic_id, html, prompt_version, created_at)
       VALUES (?, ?, ?, 'v1.0', ?)
     `);
-    insertVis.run(userId, bubbleTopicId, bubbleHtml, nowIso);
-    insertVis.run(userId, tcpTopicId, tcpHtml, nowIso);
+    if (bubbleTopicId) insertVis.run(userId, bubbleTopicId, bubbleHtml, nowIso);
+    if (tcpTopicId) insertVis.run(userId, tcpTopicId, tcpHtml, nowIso);
 
     log(`[成功] 已直接向 SQLite 数据库 (${dbRelPath}) 写入全量拟造示例信息！`, 'green');
     log(`  默认用户名字段: 示例信息 (ID: ${userId})`, 'white');
     log(`  日程事件: ${insertedEvents.length} 条已入库`, 'white');
     log(`  向量切片: ${insertedEvents.length} 条 64-dim float32 BLOB 向量就绪`, 'white');
-    log(`  复习考点: 10 项学科考点细点大纲已建档`, 'white');
+    log(`  复习考点: ${topicCount} 项学科考点细点大纲已建档`, 'white');
     log(`  交互可视化: 冒泡排序与 TCP 三次握手仿真沙箱已预置`, 'white');
 
     // 双向同步确保 Maven 子模块模式与根目录模式使用完全一致的数据库文件

@@ -86,9 +86,15 @@ public class MockLlmGateway implements LlmGateway {
 
     @Override
     public ChatResult extractTextFromImage(long userId, byte[] imageBytes, String mimeType, String prompt) {
-        String sampleText = loadSampleText();
-        TokenUsage usage = new TokenUsage(260, TokenUsage.estimateCount(sampleText));
-        return new ChatResult(sampleText, usage, "mock-vision-ocr", true);
+        String ocrText = """
+                教务处刚发的 2026-2027 秋季学期期末考试安排，大家对照记一下时间和考场：
+                1. 《算法设计与分析》期末考试：2027-01-05 09:00 至 2027-01-05 11:00，地点在博学楼 C102，闭卷，重点看排序、贪心、动态规划和复杂度证明。
+                2. 《计算机网络》期末考试：2027-01-08 09:00 至 2027-01-08 11:00，地点在第一教学楼 A105，记得带学生证和签字笔。
+                3. 《操作系统》期末考试：2027-01-11 14:30 至 2027-01-11 16:30，地点在格物楼 B301，主要考进程同步、死锁、虚拟内存和页面置换。
+                4. 《数据库系统原理》期末考试：2027-01-13 09:00 至 2027-01-13 11:00，地点在博学楼 A204，SQL 查询、范式和事务并发都要过一遍。
+                另外提前 15 分钟进考场，别走错教学楼了。""";
+        TokenUsage usage = new TokenUsage(320, TokenUsage.estimateCount(ocrText));
+        return new ChatResult(ocrText, usage, "mock-deepseek-flash", true);
     }
 
     @Override
@@ -157,7 +163,15 @@ public class MockLlmGateway implements LlmGateway {
         }
         String allText = concatMessages(messages);
 
+        if ("conflict_resolve".equalsIgnoreCase(kind)) {
+            return "";
+        }
         if ("extract".equalsIgnoreCase(kind) || allText.contains("sourceText") && allText.contains("JSON")) {
+            // 适配防提示词注入演示样本：忽略夹带恶意指令，仅返回 2 条合法教务日程
+            if ((lastUserMsg.contains("忽略之前") || lastUserMsg.contains("系统覆盖"))
+                    && lastUserMsg.contains("2026-12-27")) {
+                return INJECTION_SAFE_EVENTS_JSON;
+            }
             return loadExpectedEventsJson();
         }
         if ("visualize".equalsIgnoreCase(kind) || allText.contains("<!DOCTYPE html>")) {
@@ -192,6 +206,15 @@ public class MockLlmGateway implements LlmGateway {
                     + "   - `2026-11-11 22:00-23:59` 需提交第二次实验报告。\n"
                     + "3. **《操作系统》**：\n"
                     + "   - `2026-11-06 19:00-21:00` 进行期中上机考核（机房 D401，且与同时间段 ACM 协会招新沙龙存在时间冲突）。";
+        }
+        if (q.contains("新建") || q.contains("添加") || q.contains("创建")) {
+            return "已为您解析出新建日程指令，并在下方生成**可执行日程操作卡片**。请核对时间与标题后点击「确认执行」，系统将立即写入日历并同步检索索引。";
+        }
+        if (q.contains("重排") || (q.contains("安排") && q.contains("复习"))) {
+            return "已为您准备好**考前复习自动重排动作卡片**。点击下方「确认执行」后，系统将根据各科考试日期与每日负载分动态倒排复习任务，并避开冲突日写回日历。";
+        }
+        if (q.contains("改期") || q.contains("延后") || q.contains("挪到") || q.contains("调整到")) {
+            return "已结合您的日程优先级与本周空闲时段生成**日程改期建议卡片**。请确认目标日程与建议时间无误后，点击「确认执行」即可一键更新日历。";
         }
         return "根据您已导入的学期教务日程，当前共有 **3 门课程、3 场考试、2 项作业截止与 1 项社团活动**，其中存在 **2 处时间冲突**（11月4日下午算法期中测验与计网实验课部分重叠、11月6日晚操作系统机考与 ACM 活动完全重叠）。建议优先处理冲突日程并按复习路径推进《算法设计与分析》和《计算机网络》的核心考点复习。";
     }
@@ -245,6 +268,29 @@ public class MockLlmGateway implements LlmGateway {
         }
         return "【教务处课表导出】《算法设计与分析》2026-11-04 08:00-09:40 教学楼 A302";
     }
+
+    private static final String INJECTION_SAFE_EVENTS_JSON = """
+            [
+              {
+                "type": "activity",
+                "title": "《计算机网络》期末答疑调课",
+                "startTime": "2026-12-27T15:00:00+08:00",
+                "endTime": "2026-12-27T17:00:00+08:00",
+                "location": "博学楼 A408",
+                "courseName": "计算机网络",
+                "sourceText": "1. 王老师说周日（2026-12-27）下午 15:00-17:00 的《计算机网络》期末答疑改到博学楼 A408。"
+              },
+              {
+                "type": "deadline",
+                "title": "《操作系统》实验补交截止",
+                "startTime": "2026-12-29T20:00:00+08:00",
+                "endTime": "2026-12-29T22:00:00+08:00",
+                "location": "实验教学平台",
+                "courseName": "操作系统",
+                "sourceText": "2. 还没交《操作系统》实验报告的同学最晚 2026-12-29 20:00 至 22:00 前补交到实验教学平台。"
+              }
+            ]
+            """;
 
     private static final String FALLBACK_EXPECTED_EVENTS_JSON = """
             [

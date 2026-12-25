@@ -299,4 +299,19 @@ class AdminAndQuotaGatewayTest {
             jdbcTemplate.update("DELETE FROM llm_config WHERE id = -1");
         }
     }
+
+    @Test
+    void testDeepSeekEnvAutoProvidesVisionModel() throws Exception {
+        System.setProperty("DEEPSEEK_API", "sk-deepseek-vision-sample-key-5678");
+        try {
+            mockMvc.perform(get("/api/admin/llm-configs").session(adminSession))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.id == -3)].role").value("vision"))
+                    .andExpect(jsonPath("$[?(@.id == -3)].model").value("deepseek-flash"))
+                    .andExpect(jsonPath("$[?(@.id == -3)].baseUrl").value("https://api.deepseek.com"))
+                    .andExpect(jsonPath("$[?(@.id == -3)].apiKeyMasked").value("****5678"));
+        } finally {
+            System.clearProperty("DEEPSEEK_API");
+        }
+    }
 }
