@@ -141,23 +141,23 @@ docker compose up --build -d
 
 ![OneTerm 演示动图](docs/screenshots/demo.gif)
 
-### 核心界面截图（10 张实机采集）
+### 核心界面截图（12 张实机采集）
 
-| 学期日历与近期日程提醒 | 冲突智能调解方案 | 顶栏日程提醒面板 |
+| 登录门户 | 学期日历与近期日程提醒 | 冲突智能调解方案 |
 | :---: | :---: | :---: |
-| ![calendar](docs/screenshots/calendar.png) | ![conflict-resolve](docs/screenshots/conflict-resolve.png) | ![reminders](docs/screenshots/reminders.png) |
+| ![login](docs/screenshots/login.png) | ![calendar](docs/screenshots/calendar.png) | ![conflict-resolve](docs/screenshots/conflict-resolve.png) |
 
-| 快速测试提醒弹窗 | 学期负载统计 | 考前复习计划与逾期顺延 |
+| 顶栏日程提醒面板 | 快速测试提醒弹窗 | 学期负载统计 |
 | :---: | :---: | :---: |
-| ![quick-test](docs/screenshots/quick-test.png) | ![workload](docs/screenshots/workload.png) | ![review](docs/screenshots/review.png) |
+| ![reminders](docs/screenshots/reminders.png) | ![quick-test](docs/screenshots/quick-test.png) | ![workload](docs/screenshots/workload.png) |
 
-| 课表与 DeepSeek 识图导入 | 智能问答与推理思考链 | 可视化工坊与 4 步门禁 |
+| 考前复习计划与逾期顺延 | 课表与 DeepSeek 识图导入 | 智能问答与推理思考链 |
 | :---: | :---: | :---: |
-| ![extract](docs/screenshots/extract.png) | ![qa](docs/screenshots/qa.png) | ![visualize](docs/screenshots/visualize.png) |
+| ![review](docs/screenshots/review.png) | ![extract](docs/screenshots/extract.png) | ![qa](docs/screenshots/qa.png) |
 
-| 全局 Ctrl+K 快捷指令面板 |
-| :---: |
-| ![command-palette](docs/screenshots/command-palette.png) |
+| 可视化工坊与 4 步门禁 | 全局 Ctrl+K 快捷指令面板 | 管理后台 |
+| :---: | :---: | :---: |
+| ![visualize](docs/screenshots/visualize.png) | ![command-palette](docs/screenshots/command-palette.png) | ![admin](docs/screenshots/admin.png) |
 
 ---
 
@@ -173,10 +173,15 @@ OneTerm/
 ├── docs/                        # PRD、OpenAPI 契约、评测基准、验收报告、截图与 PDF 文档
 │   ├── prompts/                 # 00~08 主控、五子代理与完整对话历史快照
 │   ├── api/openapi.yaml         # OpenAPI 3.0 接口契约
+│   ├── API_CONTRACT.md          # 前后端 REST/SSE 接口契约速查
+│   ├── OneTerm技术文档.md        # 精炼架构、安全与测试技术参考
+│   ├── 作品介绍文档.md / .html  # 作品介绍离线同源源稿
+│   ├── 比赛提交清单与自查表.md   # 交付产物与提交前自查表
+│   ├── OneTerm-演示视频讲解脚本.md # 7 分钟拍摄与讲解脚本
 │   ├── EVALUATION_BENCHMARK.md  # 离线 AI 自动化评测基准报告
 │   ├── ACCEPTANCE_REPORT.md     # 全量验收核对报告
 │   ├── NATIONAL_TODO.md         # 冲刺收尾清单
-│   └── screenshots/             # 最新 10 张实机截图与 demo.gif
+│   └── screenshots/             # 最新 12 张实机截图与 demo.gif
 ├── OneTerm/                     # 独立分发交付目录（不入库）
 │   ├── 1_代码仓库与演进记录/     # 1.1 Git 日志、1.2 Prompt 快照与截图、1.3 完整源码
 │   ├── 2_复现性声明与10分钟极速重现/  # 精简 JRE、Jar 包、一键启停脚本与模板

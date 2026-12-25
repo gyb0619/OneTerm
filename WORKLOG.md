@@ -244,3 +244,15 @@
 1. **已删除文件（9 项）**：两处旧视频 `OneTerm-演示视频-2K.mp4`、`OneTerm/OneTerm.zip`、两处旧 `data/oneterm.db-wal`/`-shm` 共 4 项，以及两处 `OneTerm-演示视频分镜与录制需求单.md`。
 2. **干净库覆盖与校验**：将 `oneterm_clean.db`（`405,504 B`，`journal_mode=DELETE`）覆盖写入 `OneTerm/2_复现性声明与10分钟极速重现/data/oneterm.db` 与 `OneTerm/1_代码仓库与演进记录/1.3_完整项目源代码/data/oneterm.db`（`users=1, events=190, chunks=190, review_topics=16, visualizations=3, llm_config=0`）。
 3. **文档与远端同步**：更新 `OneTerm/2_复现性声明与10分钟极速重现/README.md`，提交清理变更并推送 `origin/main`，同步刷新 `1.1_代码仓库地址与Git提交日志.md` 与 `1.3_完整项目源代码/WORKLOG.md`。
+
+---
+
+## 2026-12-25 21:14 — 参照 XCWeb 文档矩阵补齐 OneTerm 全套项目文档、HTML/MD/PDF 三件套与 12 张完整截图
+
+### 一、改动原因
+参照 `D:\Code\Other\XCWeb\XCWeb\` 的文档矩阵规范，补齐 `API_CONTRACT.md`、`OneTerm技术文档.md`、`OneTerm-演示视频讲解脚本.md`、`比赛提交清单与自查表.md`、`作品介绍文档.md` 与离线相对路径版 `作品介绍文档.html`，补采 `login.png` 与 `admin.png` 并重建 12 帧 `demo.gif`，由 `作品介绍文档.html` 同源导出统一 PDF 同步至全部交付目录（暂不打包 `OneTerm.zip`，不创建视频）。
+
+### 二、核心变动范围
+1. **补采截图**：新增 `docs/screenshots/login.png` 与 `docs/screenshots/admin.png`（接口密钥脱敏展示 `****de94`），重建 12 帧 `docs/screenshots/demo.gif`。
+2. **新增 6 份标准文档**：`docs/API_CONTRACT.md`、`docs/OneTerm技术文档.md`、`docs/OneTerm-演示视频讲解脚本.md`、`docs/作品介绍文档.md`、`docs/作品介绍文档.html`（全部配图采用相对路径 `screenshots/*.png`）、`docs/比赛提交清单与自查表.md`。
+3. **统一 PDF 导出与全目录同步**：由 `docs/作品介绍文档.html` 导出 `docs/OneTerm-作品介绍文档.pdf`，字节一致同步至 `3.2_OneTerm-作品介绍文档.pdf`、`3.3_工程契约与参考附件/作品介绍文档.pdf` 与 `1.3_完整项目源代码/docs/OneTerm-作品介绍文档.pdf`；完整同步 `3.3_工程契约与参考附件/`、`2_复现性声明与10分钟极速重现/docs/screenshots/`、`1.3_完整项目源代码/docs/` 与两份 `README.md`。
