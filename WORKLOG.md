@@ -232,3 +232,15 @@
 
 ### 四、后续注意事项
 - 本次未重录演示视频（`3.1_OneTerm-演示视频-2K.mp4`），也未重新打包 `OneTerm/2_复现性声明与10分钟极速重现/oneterm.jar`、`1.3_完整项目源代码` 业务源码与 `OneTerm/OneTerm.zip`；若需更新最终可执行发行包与提交压缩包，需另行打包同步。
+
+---
+
+## 2026-12-25 20:40 — 清理旧视频/旧包/旧分镜单并写入干净交付数据库
+
+### 一、改动原因
+按最终确认结果，删除旧版 2K 演示视频、旧版 `OneTerm.zip`、旧版分镜需求单以及两处旧版 SQLite `-wal`/`-shm` 日志文件，并写入干净无 WAL 的全学期示例数据库快照；`OneTerm.zip` 留待新视频录制完成后统一打包。
+
+### 二、核心变动范围
+1. **已删除文件（9 项）**：两处旧视频 `OneTerm-演示视频-2K.mp4`、`OneTerm/OneTerm.zip`、两处旧 `data/oneterm.db-wal`/`-shm` 共 4 项，以及两处 `OneTerm-演示视频分镜与录制需求单.md`。
+2. **干净库覆盖与校验**：将 `oneterm_clean.db`（`405,504 B`，`journal_mode=DELETE`）覆盖写入 `OneTerm/2_复现性声明与10分钟极速重现/data/oneterm.db` 与 `OneTerm/1_代码仓库与演进记录/1.3_完整项目源代码/data/oneterm.db`（`users=1, events=190, chunks=190, review_topics=16, visualizations=3, llm_config=0`）。
+3. **文档与远端同步**：更新 `OneTerm/2_复现性声明与10分钟极速重现/README.md`，提交清理变更并推送 `origin/main`，同步刷新 `1.1_代码仓库地址与Git提交日志.md` 与 `1.3_完整项目源代码/WORKLOG.md`。
