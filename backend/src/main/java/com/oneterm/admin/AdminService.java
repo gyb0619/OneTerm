@@ -18,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDate;
@@ -398,11 +399,43 @@ public class AdminService {
         if (request.baseUrl() == null || request.baseUrl().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型接口地址 baseUrl 不能为空");
         }
+        validateSafeBaseUrl(request.baseUrl());
         if (request.model() == null || request.model().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "模型标识 model 不能为空");
         }
         if (requireApiKey && (request.apiKey() == null || request.apiKey().isBlank())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "新增模型配置时 API Key 不能为空");
+        }
+    }
+
+    /**
+     * 校验模型接口地址协议与目标主机，拦截非 HTTP 协议与云元数据/链接本地地址（保留 localhost 与 127.0.0.1 供本地部署使用）。
+     */
+    private void validateSafeBaseUrl(String rawUrl) {
+        URI uri;
+        try {
+            uri = URI.create(rawUrl.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型接口地址 baseUrl 格式不合法");
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型接口地址仅支持 http 或 https 协议");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型接口地址缺少有效主机名");
+        }
+        String lowerHost = host.toLowerCase(Locale.ROOT);
+        if ("169.254.169.254".equals(lowerHost)
+                || lowerHost.startsWith("169.254.")
+                || "metadata.google.internal".equals(lowerHost)
+                || "metadata.goog".equals(lowerHost)
+                || "0.0.0.0".equals(lowerHost)
+                || "[::]".equals(lowerHost)
+                || lowerHost.startsWith("fe80:")
+                || lowerHost.startsWith("[fe80:")) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "模型接口地址禁止指向云元数据或链路本地保留地址");
         }
     }
 

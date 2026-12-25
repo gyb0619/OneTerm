@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -209,5 +210,147 @@ class AuthAndSecurityTest {
         assertEquals(9, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM chunks WHERE user_id = ?", Integer.class, demoUserId));
         assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM review_topics WHERE user_id = ?", Integer.class, demoUserId));
         assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM visualizations WHERE user_id = ?", Integer.class, demoUserId));
+    }
+
+    @Test
+    void disabledUserSessionIsRejectedImmediately() throws Exception {
+        jdbcTemplate.update("DELETE FROM users WHERE username = 'disable_session_test'");
+        jdbcTemplate.update(
+                "INSERT INTO users (username, password_hash, role, enabled, daily_token_limit, failed_count) VALUES (?, ?, 'USER', 1, 100000, 0)",
+                "disable_session_test",
+                passwordEncoder.encode("UserPass@123")
+        );
+
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "disable_session_test",
+                                "password", "UserPass@123"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginRes.getRequest().getSession(false);
+        assertNotNull(session);
+
+        // 停用账号后复用旧 Session 必须立即返回 401
+        jdbcTemplate.update("UPDATE users SET enabled = 0 WHERE username = 'disable_session_test'");
+
+        mockMvc.perform(get("/api/auth/me").session(session))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        mockMvc.perform(get("/api/events").session(session))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    void loginRotatesSessionIdToPreventSessionFixation() throws Exception {
+        MockHttpSession preLoginSession = new MockHttpSession();
+        String oldSessionId = preLoginSession.getId();
+
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .session(preLoginSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "示例信息",
+                                "password", "Demo@123456"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession postLoginSession = (MockHttpSession) loginRes.getRequest().getSession(false);
+        assertNotNull(postLoginSession);
+        assertNotEquals(oldSessionId, postLoginSession.getId(), "登录后会话 ID 必须轮换以防止会话固定攻击");
+    }
+
+    @Test
+    void postWithSessionCookieWithoutCsrfHeaderReturns403() throws Exception {
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "示例信息",
+                                "password", "Demo@123456"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginRes.getRequest().getSession(false);
+        assertNotNull(session);
+
+        mockMvc.perform(post("/api/events")
+                        .session(session)
+                        .cookie(new Cookie("ONETERM_SESSION", session.getId()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void adminLlmConfigRejectsUnsafeUrlSchemesAndMetadataIp() throws Exception {
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "示例信息",
+                                "password", "Demo@123456"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginRes.getRequest().getSession(false);
+        Cookie xsrfCookie = loginRes.getResponse().getCookie("XSRF-TOKEN");
+        assertNotNull(session);
+        assertNotNull(xsrfCookie);
+
+        for (String unsafeUrl : new String[]{"file:///etc/passwd", "http://169.254.169.254/latest/meta-data"}) {
+            mockMvc.perform(post("/api/admin/llm-configs")
+                            .session(session)
+                            .cookie(xsrfCookie)
+                            .header("X-XSRF-TOKEN", xsrfCookie.getValue())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "role", "chat",
+                                    "name", "unsafe-test",
+                                    "baseUrl", unsafeUrl,
+                                    "model", "test-model",
+                                    "apiKey", "dummy-test-key"
+                            ))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
+        }
+    }
+
+    @Test
+    void spoofedImageUploadRejectedByMagicBytes() throws Exception {
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "示例信息",
+                                "password", "Demo@123456"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        MockHttpSession session = (MockHttpSession) loginRes.getRequest().getSession(false);
+        Cookie xsrfCookie = loginRes.getResponse().getCookie("XSRF-TOKEN");
+        assertNotNull(session);
+        assertNotNull(xsrfCookie);
+
+        MockMultipartFile spoofed = new MockMultipartFile(
+                "file",
+                "fake.png",
+                "image/png",
+                "this is plain text pretending to be png".getBytes()
+        );
+
+        mockMvc.perform(multipart("/api/extract/file")
+                        .file(spoofed)
+                        .session(session)
+                        .cookie(xsrfCookie)
+                        .header("X-XSRF-TOKEN", xsrfCookie.getValue()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BAD_REQUEST"));
     }
 }

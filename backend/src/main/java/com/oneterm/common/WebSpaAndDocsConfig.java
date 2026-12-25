@@ -32,6 +32,12 @@ public class WebSpaAndDocsConfig implements WebMvcConfigurer {
                         "file:frontend/dist/assets/",
                         "classpath:/static/assets/"
                 );
+        registry.addResourceHandler("/samples/**")
+                .addResourceLocations(
+                        "file:../frontend/dist/samples/",
+                        "file:frontend/dist/samples/",
+                        "classpath:/static/samples/"
+                );
     }
 
     @RestController

@@ -433,6 +433,11 @@ public class AuthService {
         SecurityContextHolder.setContext(context);
 
         if (httpRequest != null) {
+            // 登录后轮换已有会话 ID，防止会话固定攻击
+            HttpSession existing = httpRequest.getSession(false);
+            if (existing != null) {
+                httpRequest.changeSessionId();
+            }
             HttpSession session = httpRequest.getSession(true);
             session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
         }

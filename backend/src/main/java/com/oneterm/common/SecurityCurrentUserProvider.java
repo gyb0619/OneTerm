@@ -29,6 +29,29 @@ public class SecurityCurrentUserProvider implements CurrentUserProvider {
         }
         Object principal = auth.getPrincipal();
         if (principal instanceof CurrentUser currentUser) {
+            List<UserStatusRow> rows = jdbcTemplate.query(
+                    "SELECT id, username, role, daily_token_limit, enabled FROM users WHERE id = ?",
+                    (rs, rowNum) -> new UserStatusRow(
+                            rs.getLong("id"),
+                            rs.getString("username"),
+                            rs.getString("role"),
+                            rs.getInt("daily_token_limit"),
+                            rs.getInt("enabled") == 1
+                    ),
+                    currentUser.id()
+            );
+            if (!rows.isEmpty()) {
+                UserStatusRow latest = rows.get(0);
+                if (!latest.enabled()) {
+                    throw new BusinessException(ErrorCode.UNAUTHORIZED, "账号已被停用");
+                }
+                return new CurrentUser(
+                        latest.id(),
+                        latest.username(),
+                        latest.role(),
+                        latest.dailyTokenLimit()
+                );
+            }
             return currentUser;
         }
         String username = auth.getName();
@@ -49,5 +72,14 @@ public class SecurityCurrentUserProvider implements CurrentUserProvider {
             return users.get(0);
         }
         throw new BusinessException(ErrorCode.UNAUTHORIZED);
+    }
+
+    private record UserStatusRow(
+            long id,
+            String username,
+            String role,
+            int dailyTokenLimit,
+            boolean enabled
+    ) {
     }
 }

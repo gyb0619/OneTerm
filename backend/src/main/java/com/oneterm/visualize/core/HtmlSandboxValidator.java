@@ -111,6 +111,31 @@ public final class HtmlSandboxValidator {
                     "EMBEDDED_FRAME_OR_OBJECT",
                     "禁止嵌套 iframe / object / embed 外部容器标签",
                     Pattern.compile("(?is)<(?:iframe|frame|object|embed|applet)\\b")
+            ),
+            new ForbiddenRule(
+                    "META_REFRESH",
+                    "禁止使用 <meta http-equiv=\"refresh\"> 自动跳转",
+                    Pattern.compile("(?is)<meta\\b[^>]*http-equiv\\s*=\\s*[\"']?\\s*refresh\\b")
+            ),
+            new ForbiddenRule(
+                    "BASE_TAG",
+                    "禁止使用 <base> 标签劫持相对路径",
+                    Pattern.compile("(?is)<base\\b")
+            ),
+            new ForbiddenRule(
+                    "WINDOW_OPEN",
+                    "禁止调用 window.open() 弹出新窗口",
+                    Pattern.compile("(?i)\\bwindow\\s*\\.\\s*open\\s*\\(")
+            ),
+            new ForbiddenRule(
+                    "PARENT_NAVIGATION",
+                    "禁止访问 top.location 或 parent.location 操纵父页面",
+                    Pattern.compile("(?i)\\b(?:top|parent)\\s*\\.\\s*location\\b")
+            ),
+            new ForbiddenRule(
+                    "EXTERNAL_FORM_ACTION",
+                    "禁止使用带有 action 属性的表单提交",
+                    Pattern.compile("(?is)<form\\b[^>]*\\baction\\s*=")
             )
     );
 
