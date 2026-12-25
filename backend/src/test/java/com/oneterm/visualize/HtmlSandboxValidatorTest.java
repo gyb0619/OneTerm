@@ -114,6 +114,18 @@ class HtmlSandboxValidatorTest {
         assertTrue(window.valid());
         assertEquals(TopicCategory.NETWORK_PROTOCOL, window.category());
 
+        // 通用专业课考点应正常放行，归类为 COURSE_CONCEPT
+        for (String courseTopic : new String[]{
+                "误差来源与机器精度及条件数分析",
+                "梯度下降与反向传播收敛过程",
+                "Raft 领导者选举与日志复制",
+                "AES 对称加密与数字签名流程"
+        }) {
+            TopicValidationResult res = validator.validateTopic(courseTopic);
+            assertTrue(res.valid(), "专业课知识点应放行: " + courseTopic);
+            assertEquals(TopicCategory.COURSE_CONCEPT, res.category());
+        }
+
         TopicValidationResult unsupported = validator.validateTopic("红烧肉烹饪火候控制");
         assertFalse(unsupported.valid());
         assertEquals(TopicCategory.UNSUPPORTED, unsupported.category());

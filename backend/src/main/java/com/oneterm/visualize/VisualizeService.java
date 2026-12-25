@@ -104,7 +104,7 @@ public class VisualizeService {
         );
         String contextDesc = repository.findEventContextDescription(userId, request.eventId(), resolvedTopicId);
 
-        SseEmitter emitter = new SseEmitter(180_000L);
+        SseEmitter emitter = new SseEmitter(240_000L);
         sseTaskExecutor.execute(() -> executeStreamGenerate(
                 userId,
                 resolvedTopicId,
@@ -339,11 +339,16 @@ public class VisualizeService {
         messages.add(ChatMessage.system(renderedSystemPrompt));
 
         if (previousFailureReason != null && !previousFailureReason.isBlank()) {
-            messages.add(ChatMessage.system(
-                    "【安全沙箱重试修正指令】上一次生成的 HTML 未通过安全沙箱校验，具体原因："
+            boolean truncated = previousFailureReason.contains("基本结构")
+                    || previousFailureReason.contains("截断");
+            String retryHint = truncated
+                    ? "【安全沙箱重试修正指令】上一次生成因代码过长被截断而缺少闭合标签（具体原因："
                             + previousFailureReason
-                            + "。请立即修正并重新输出符合要求的完整单文件 HTML（严禁任何外部链接、fetch、XMLHttpRequest、WebSocket、import()，且体积不超过 100KB）。"
-            ));
+                            + "）。本次必须大幅精简至 220 行 / 10KB 以内，删减冗长文案与装饰样式，优先保证核心画布、滑块、按钮与完整的 </html> 闭合（严禁任何外部链接、fetch、XMLHttpRequest、WebSocket、import()）。"
+                    : "【安全沙箱重试修正指令】上一次生成的 HTML 未通过安全沙箱校验，具体原因："
+                            + previousFailureReason
+                            + "。请立即修正并重新输出符合要求的完整单文件 HTML（严禁任何外部链接、fetch、XMLHttpRequest、WebSocket、import()，且体积不超过 100KB）。";
+            messages.add(ChatMessage.system(retryHint));
         }
 
         messages.add(ChatMessage.user(topic));

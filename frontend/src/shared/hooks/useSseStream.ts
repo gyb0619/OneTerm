@@ -28,6 +28,55 @@ export interface UseSseStreamReturn<TResult = unknown> {
 }
 
 /**
+ * 解析流式接口非 2xx 响应体中的真实错误码与提示信息。
+ * 兼容标准 JSON 错误体与 Spring 全局异常处理器返回的 SSE `event: error\ndata: {...}` 文本。
+ */
+export function parseSseErrorPayload(rawText: string, status: number): ApiError {
+  const fallback: ApiError = {
+    code: `HTTP_${status}`,
+    message: `流式请求失败 (${status})`,
+  };
+  if (!rawText || !rawText.trim()) {
+    return fallback;
+  }
+
+  const trimmed = rawText.trim();
+  // 1. 优先尝试按标准 JSON 解析
+  try {
+    const json = JSON.parse(trimmed) as Partial<ApiError>;
+    if (json && typeof json.message === 'string' && json.message.trim()) {
+      return {
+        code: typeof json.code === 'string' && json.code.trim() ? json.code : fallback.code,
+        message: json.message,
+      };
+    }
+  } catch {
+    // 非纯 JSON，继续按 SSE data: 行解析
+  }
+
+  // 2. 提取 SSE data: 负载（取最后一条包含 message 的合法 JSON 对象）
+  let matched: ApiError | null = null;
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr) continue;
+    try {
+      const json = JSON.parse(dataStr) as Partial<ApiError>;
+      if (json && typeof json.message === 'string' && json.message.trim()) {
+        matched = {
+          code: typeof json.code === 'string' && json.code.trim() ? json.code : fallback.code,
+          message: json.message,
+        };
+      }
+    } catch {
+      // 忽略非 JSON 的 data 行
+    }
+  }
+
+  return matched || fallback;
+}
+
+/**
  * 统一 SSE 流式订阅 Hook。
  * 支持 POST 请求与自动携带 CSRF 请求头，严格解析 CONVENTIONS.md 约定的四类事件：
  * progress / delta / done / error
@@ -86,15 +135,10 @@ export function useSseStream<TResult = unknown>(): UseSseStreamReturn<TResult> {
             message: `流式请求失败 (${response.status})`,
           };
           try {
-            const json = (await response.json()) as Partial<ApiError>;
-            if (json?.message) {
-              errPayload = {
-                code: json.code || errPayload.code,
-                message: json.message,
-              };
-            }
+            const rawText = await response.text();
+            errPayload = parseSseErrorPayload(rawText, response.status);
           } catch {
-            // 忽略解析异常
+            // 忽略读取异常，回退默认错误文案
           }
           setError(errPayload);
           callbacks?.onError?.(errPayload);

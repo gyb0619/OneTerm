@@ -27,7 +27,7 @@ public final class HtmlSandboxValidator {
     /**
      * 知识点最长允许字符数。
      */
-    public static final int MAX_TOPIC_LENGTH = 80;
+    public static final int MAX_TOPIC_LENGTH = 120;
 
     /**
      * 匹配 ```html ... ``` 或 ``` ... ``` 代码块包裹。
@@ -150,6 +150,14 @@ public final class HtmlSandboxValidator {
     );
 
     /**
+     * 明确的非学术生活娱乐类关键词黑名单（避免把非课程闲聊送入生成链路）。
+     */
+    private static final List<String> NON_ACADEMIC_BLOCKLIST = List.of(
+            "红烧肉", "宫保鸡丁", "烹饪", "炒菜", "炒制", "川菜", "火候",
+            "做饭", "菜谱", "食谱", "旅游攻略", "八卦", "算命", "星座运势", "写情书"
+    );
+
+    /**
      * 第一版支持的「计算机网络协议」关键词词表。
      */
     private static final List<String> NETWORK_PROTOCOL_KEYWORDS = List.of(
@@ -193,6 +201,7 @@ public final class HtmlSandboxValidator {
     public enum TopicCategory {
         ALGORITHM,
         NETWORK_PROTOCOL,
+        COURSE_CONCEPT,
         UNSUPPORTED
     }
 
@@ -336,7 +345,18 @@ public final class HtmlSandboxValidator {
                         false,
                         TopicCategory.UNSUPPORTED,
                         normalized,
-                        "检测到疑似提示词注入或越权指令，请仅输入算法或网络协议知识点名称"
+                        "检测到疑似提示词注入或越权指令，请仅输入合法的课程知识点名称"
+                );
+            }
+        }
+
+        for (String blocked : NON_ACADEMIC_BLOCKLIST) {
+            if (lower.contains(blocked)) {
+                return new TopicValidationResult(
+                        false,
+                        TopicCategory.UNSUPPORTED,
+                        normalized,
+                        "请输入课程知识点或专业概念名称（暂不支持菜谱、娱乐等非学术主题）"
                 );
             }
         }
@@ -363,11 +383,12 @@ public final class HtmlSandboxValidator {
             }
         }
 
+        // 其余未命中注入/非学术黑名单的合法课程知识点统一放行，避免写死词表误杀专业课考点
         return new TopicValidationResult(
-                false,
-                TopicCategory.UNSUPPORTED,
+                true,
+                TopicCategory.COURSE_CONCEPT,
                 normalized,
-                "第一版可视化工坊仅支持「算法与数据结构」与「计算机网络协议」类知识点（例如：冒泡排序、快速排序、TCP 三次握手、滑动窗口协议）"
+                "通用课程知识点"
         );
     }
 

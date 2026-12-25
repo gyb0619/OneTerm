@@ -599,11 +599,19 @@ public class RoutingLlmGateway implements LlmGateway {
                     .map(m -> Map.of("role", m.role(), "content", m.content()))
                     .toList());
             payload.put("stream", true);
+            if ("visualize".equals(kind)) {
+                // 显式放宽可视化工坊单文件 HTML 输出上限，防止上游默认 4096 截断导致缺失 </html> 闭合标签
+                payload.put("max_tokens", 8192);
+            }
+
+            Duration requestTimeout = "visualize".equals(kind)
+                    ? Duration.ofSeconds(150)
+                    : Duration.ofSeconds(90);
 
             String requestBody = objectMapper.writeValueAsString(payload);
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(90))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
                     .header("Authorization", "Bearer " + apiKey)

@@ -263,6 +263,26 @@ class VisualizeServiceTest {
     }
 
     @Test
+    @DisplayName("数值分析等通用专业课知识点应能正常通过校验并流式生成入库")
+    void shouldStreamGenerateGeneralCourseConceptTopic() {
+        VisualizeService service = new VisualizeService(
+                repository,
+                new MockLlmGateway(),
+                currentUserProvider,
+                ssePublisher
+        );
+
+        String topic = "误差来源与机器精度及条件数分析";
+        service.streamGenerate(new GenerateVisualizationRequest(null, null, topic));
+
+        assertNotNull(ssePublisher.lastDoneResult, "通用专业课考点应完成流式生成并推送 done");
+        VisualizationDto saved = (VisualizationDto) ssePublisher.lastDoneResult;
+        assertEquals(topic, saved.topic());
+        assertTrue(saved.html().contains(topic));
+        assertEquals(1, service.listVisualizations(null).size());
+    }
+
+    @Test
     @DisplayName("streamGenerate 应在虚拟线程上异步执行并立即返回 SseEmitter")
     void shouldReturnEmitterImmediatelyOnVirtualThread() throws Exception {
         CountDownLatch startedLatch = new CountDownLatch(1);
