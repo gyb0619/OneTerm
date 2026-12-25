@@ -55,3 +55,6 @@ backend/src/main/resources/static/
 *.docx
 # Bundled JRE (jlink) lives only in the release folder
 jre/
+
+# Demo video files (large binaries, attached outside Git)
+*.mp4

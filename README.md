@@ -2,189 +2,188 @@
 
 > **口号：一学期，一张图**
 
-「一学期 OneTerm」是一款面向在校大学生的智能教务日程整合与考前复习规划系统。系统将分散在课表截图、班级群通知、教务公告、作业截止提醒里的零散信息整理成一张学期全景图，自动检测日程时间冲突、计算每周负载密度与学期热力图，并支持带原文溯源引用的自然语言问答（RAG）、算法与网络协议交互式可视化工坊、考前复习路径倒排及手机日历 `.ics` 导出。
+「一学期 OneTerm」是一款面向在校大学生的智能教务日程整合与考前复习规划系统。系统将分散在周次 Excel 课表、通知截图、班级群公告与作业截止提醒中的零散信息整理成一张全学期全景图，基于确定性纯算法核检测时间冲突并计算学期加权负载热力图，同时集成 AI 冲突智能调解、带思考链与可执行动作卡片的 RAG 问答、DeepSeek 图像理解与防提示词注入对照、19 规则安全沙箱可视化工坊、离线高清学期海报导出、考前复习倒排与手机日历 `.ics` 导出。
 
 ---
 
-## 一、快速运行与评测指南
+## 一、10 分钟极速复现指南
 
-### 1. 【极速推荐】独立可执行 Jar 发行包（零配置，仅需 Java）
-项目已将全量 Spring Boot 后端、React 前端单页应用（SPA）与预置示例数据库打包完毕，存放在 **`./OneTerm/`** 目录下：
+### 1. 获取代码仓库
+```bash
+git clone https://github.com/gyb0619/OneTerm.git
+cd OneTerm
+```
 
-- **一键启动（BAT 脚本）**：
-  在 Windows 环境下直接双击进入 **`OneTerm/start.bat`**。
-  - 优先使用同目录下 **内置精简 JRE（`jre/`，由 `jlink` 生成，约 60MB）**，无需另行安装 Java；若无 `jre/` 目录则回退到系统 PATH 中的 Java 17/21。
-  - 后台静默启动 `oneterm.jar`（端口 8789），服务就绪后**自动唤起默认浏览器**打开 `http://localhost:8789/`。
-  - 停止服务：直接双击运行 `OneTerm/stop.bat` 即可一键安全停止。
-- **交互式启动器**：
-  双击运行 **`OneTerm/launch.bat`**，支持直接修改/重置 SQLite 示例数据、查看账号大纲、服务自检与状态监听。
-- **命令行直接启动**：
+### 2. 【极速推荐】独立发行包（零配置，免装 JDK / Node.js）
+发行包位于 **`./OneTerm/2_复现性声明与10分钟极速重现/`** 目录下（含内置 `jlink` 精简 JRE）：
+- **一键启动**：Windows 双击 **`start.bat`**（自动使用同目录 `jre/bin/java.exe`，就绪后打开 `http://localhost:8789/`）。
+- **一键停止**：双击 **`stop.bat`** 安全停止后台服务。
+- **交互启动器**：双击 **`launch.bat`**，支持示例数据重置、状态自检与账号查看。
+- **命令行启动**：
   ```bash
-  cd OneTerm
-  java -jar oneterm.jar
+  cd OneTerm/2_复现性声明与10分钟极速重现
+  .\jre\bin\java.exe -Dfile.encoding=UTF-8 -jar oneterm.jar
   ```
-  启动后访问：`http://localhost:8789/`
 
-> **预置管理员体验账号**：
+> **预置体验账号**（登录页已默认预填）：
 > - 用户名：`示例信息`
 > - 密码：`Demo@123456`
-> - 角色：`ADMIN`（系统最高管理权限，已预置 9 项全真日程事件、2 处预置时间冲突、10 项考前复习知识点体系与交互式算法/协议仿真沙箱）。
+> - 角色：`ADMIN`（工作区 `data/oneterm.db` 预置 **`2026-09-01 ~ 2027-01-15` 全学期 190 条日程**、**16 项复习考点（含 2 项逾期演示任务）**、**2 张通知截图样本** 与 **2 套预置交互式可视化页面**）。
 
----
-
-### 2. 【源码与全量依赖交付包】`项目源代码/` 目录说明
-为满足离线审查与评审需求，项目根目录下额外归档了 **`项目源代码/`** 文件夹：
-- **`项目源代码/backend/`**：包含 Java 21 完整工程源码（`src/`）、构建定义（`pom.xml`）以及 **`lib/` 目录下全部 115 个已解析并下载完成的 Maven 依赖 Jar 包**。
-- **`项目源代码/frontend/`**：包含 React 18 + Vite 前端完整源码（`src/`）、配置文件（`package.json`、`package-lock.json`、`tailwind.config.js` 等）以及 **完整的 `node_modules/` 依赖库**，彻底杜绝脱机环境下的网络依赖拉取问题。
-- **`项目源代码/data/`、`docs/`、`docker/`**：包含数据库迁移脚本、全量 API 契约、文档与容器编排文件。
-
----
-
-### 3. 本地源码常规编译与运行
-
-#### 环境要求
-- **JDK**：Java 21（OpenJDK 21 LTS）
-- **Maven**：Apache Maven 3.9+
-- **Node.js**：Node.js 20+ / 22+（含 npm 10+）
-
-#### 一键命令启动
+### 3. 本地源码编译与运行
 ```bash
-# 1. 编译前端静态产物
-cd frontend && npm install && npm run build && cd ..
+# 1. 安装前端依赖、执行前端单测并构建生产产物
+cd frontend
+npm ci
+npm test
+npm run build
+cd ..
 
-# 2. 拷贝前端静态产物到后端资源目录并启动后端
+# 2. 同步前端静态产物至后端资源目录并运行后端测试（Windows PowerShell）
+Copy-Item -Path frontend\dist\* -Destination backend\src\main\resources\static\ -Recurse -Force
+mvn -B -f backend/pom.xml test
+
+# 3. 从项目根目录启动服务（确保 SQLite 相对路径 ./data/oneterm.db 正确）
 mvn -f backend/pom.xml spring-boot:run
 ```
-访问应用入口：`http://localhost:8789/`
-
----
+启动完成后访问 `http://localhost:8789/`（离线 OpenAPI 调试台：`http://localhost:8789/swagger-ui/index.html`）。
 
 ### 4. 容器化一键部署（Docker Compose）
 ```bash
+cp .env.example .env
 docker compose up --build -d
 ```
-启动完成后访问：
-- **Web 应用入口**：`http://localhost:8789`（HTTPS：`https://localhost:8443`）
-- **Swagger UI / OpenAPI 调试台**：`http://localhost:8789/swagger-ui/index.html`
 
 ---
 
-## 二、大模型双支持模式（系统环境变量 + 数据库配置）
+## 二、核心技术栈与依赖清单
 
-OneTerm 支持 **「系统环境变量直接调用」** 与 **「管理后台数据库配置」** 的双支持模式：
-
-1. **方式 A：系统环境变量（开箱即用，推荐开发者使用）**：
-   - 只要操作系统或 `.env` 中设置了 `DEEPSEEK_API`（或 `DEEPSEEK_API_KEY`），系统启动后将**自动侦测并直连** DeepSeek 官方接口（`https://api.deepseek.com`），无需在管理后台做任何录入！
-   - 支持的环境变量名：
-     - **对话/抽取/问答/可视化**：`DEEPSEEK_API` 或 `DEEPSEEK_API_KEY`（可选 `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`）；亦兼容 `OPENAI_API_KEY`
-     - **图片识图转文字**：`VISION_API_KEY`（可选 `VISION_BASE_URL`、`VISION_MODEL`）
-     - **文本向量化**：`EMBEDDING_API_KEY`（可选 `EMBEDDING_BASE_URL`、`EMBEDDING_MODEL`）
-   - 用户登录后可在「切换当前对话模型」中直接看到并选择 `DeepSeek (系统环境变量)`。
-
-2. **方式 B：管理后台数据库配置（安全加密，推荐多租户管理）**：
-   - 管理员登录管理后台后，可在界面新增、启用/停用、切换不同厂商的对话、识图、向量模型。
-   - 所有录入的 API Key 均使用 **AES-256-GCM** 加密存储于数据库，界面仅显示脱敏尾号（如 `****8f2a`）。
-
-3. **双支持协同优先级**：
-   - **用户显式偏好优先**：若用户指定了偏好模型（无论是环境变量模型还是数据库模型），以用户选择为准。
-   - **默认调度策略**：若用户未指定，优先使用数据库中已启用的模型；若数据库无配置，自动回退并调用系统环境变量中的 API 密钥；若两者皆未配置或设置 `ONETERM_MOCK=true`，则自动无缝降级为内置 Mock 演示网关。
+| 分层 | 组件 / 依赖 | 版本 | 用途 |
+| :--- | :--- | :--- | :--- |
+| 后端运行时 | OpenJDK | `21` | LTS 运行环境与虚拟线程（Virtual Threads）真异步 SSE |
+| 后端框架 | Spring Boot | `4.1.1` | Web MVC、JDBC、Security、Validation、Flyway 集成 |
+| 持久化与迁移 | SQLite (`sqlite-jdbc`) + Flyway | WAL 模式 / V1~V3 | 单文件零运维数据库、幂等建表迁移与 `float32` BLOB 向量 |
+| 表格解析 | Apache POI (`poi-ooxml`) | `5.4.0` | `.xls` / `.xlsx` 周次课表与教务公告表格解析 |
+| 前端核心 | React / React DOM / React Router | `18.3.1` / `6.28.0` | SPA 组件化架构与路由级懒加载代码分割 |
+| 语言与构建 | TypeScript / Vite / Vitest | `~5.6.2` / `^6.0.5` / `^5.1.0` | 静态类型检查、生产分包与单元测试 |
+| 样式与状态 | Tailwind CSS / Zustand | `^3.4.17` / `^5.0.2` | 学院风响应式布局与轻量全局状态管理 |
+| 图表与渲染 | ECharts / `react-markdown` / `lucide-react` | `^5.6.0` / `^10.1.0` / `^0.468.0` | 负载热力图、周柱状图、问答富文本与线性图标 |
 
 ---
 
-## 三、Mock 模式与零配置评委体验说明
+## 三、环境变量模板速查（`.env.example`）
 
-1. **自动触发条件**：
-   - 当环境变量 `ONETERM_MOCK=true`，或数据库中尚未配置任何启用的大模型 API Key 时，系统自动进入 **Mock 演示模式**。
-2. **拟造示例数据库直通**：
-   - 系统数据库默认已写入全套高质量拟造教务数据，涵盖 3 门必修课程、3 场期末统考、2 项大作业截止、1 项社团活动，并**包含 2 处真实时间冲突**。
-   - 登录页面默认填入账号 `示例信息` 与密码 `Demo@123456`，点击登录即可直接进入全景工作台。
-3. **管理员后台体验**：
-   - 首次启动时，系统根据环境变量 `ONETERM_ADMIN_USERNAME` 与 `ONETERM_ADMIN_PASSWORD`（默认 `示例信息` / `Demo@123456`）初始化首个 `ADMIN` 账号。
-   - 管理员登录后可进入「管理后台」配置真实的大模型网关密钥，或创建新账号、重置密码、调整每日 Token 额度上限（默认 `100,000` tokens/天）。
+复制项目根目录 [`.env.example`](.env.example) 为 `.env` 并按需填写（未配置任何外部 Key 时自动无缝降级为内置 Mock 演示网关）：
+
+| 环境变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `SERVER_PORT` | `8789` | 服务监听端口 |
+| `ONETERM_MOCK` | `false` | 设为 `true` 时强制走内置 Mock 网关 |
+| `DEEPSEEK_API` / `DEEPSEEK_API_KEY` | 空 | 设置后自动直连 DeepSeek 对话与图像理解 |
+| `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | `https://api.deepseek.com` / `deepseek-chat` | DeepSeek 对话端点与模型标识 |
+| `DEEPSEEK_VISION_BASE_URL` / `DEEPSEEK_VISION_MODEL` | `https://api.deepseek.com` / `deepseek-flash` | DeepSeek 图像理解端点与模型标识 |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` | 空 / OpenAI 官方 / `gpt-4o-mini` | 兼容 OpenAI 协议的其他厂商接口 |
+| `VISION_API_KEY` / `EMBEDDING_API_KEY` | 空 | 可选的独立识图与向量模型密钥 |
+| `ONETERM_SECRET_KEY` | 开发默认值 | AES-256-GCM 加密入库 API Key 的主密钥（生产环境务必替换） |
+| `ONETERM_ADMIN_USERNAME` / `ONETERM_ADMIN_PASSWORD` | `示例信息` / `Demo@123456` | 首次启动自动创建的管理员凭据 |
+| `ONETERM_DB_PATH` | `./data/oneterm.db` | SQLite 数据库文件路径 |
+
+> **大模型双支持调度优先级**：用户显式偏好模型 > 管理后台数据库启用模型（AES-256-GCM 加密存储） > 系统环境变量模型 > 内置 Mock 网关降级。
 
 ---
 
-## 四、自动化测试套件说明
+## 四、自动化测试与离线 AI 评测基准
 
-系统后端配备了完整的自动化测试体系，共包含 **70 项 JUnit 5 单元测试与集成测试**，前端另有基于 Vitest 的日期工具测试（`npm --prefix frontend test`）：
-- **测试执行命令**：
+- **后端全量测试**（含安全回归与离线 AI 评测基准）：
   ```bash
-  mvn -f backend/pom.xml test
+  mvn -B -f backend/pom.xml test
   ```
-- **测试文件安全隔离**：
-  - 测试期间产生的临时数据库均命名为 `test-*.db` 并严格隔离在 `backend/target/` 目录下，在工程打包前已全部自动清理。
-- **课表展开测试防脆设计（`TimetableWeekParserTest`）**：
-  - `TimetableWeekParserTest` 采用 **JUnit 5 的 `assumeTrue` 条件假设断言**。当在未包含本地私有课表 `.xls` 模板的环境下运行时，测试框架将自动跳过真实文件解析环节，标记为已跳过（Skipped），确保任何机器在拉取源码构建时均能稳定输出 `BUILD SUCCESS`。
+  最新实测：**`Tests run: 85, Failures: 0, Errors: 0, Skipped: 1`（`BUILD SUCCESS`）**。
+  - `AuthAndSecurityTest`：**10/10 通过**（覆盖 401/403、连续 5 次锁号 423、停用账号旧 Session 立即失效、登录会话 ID 轮换、CSRF Cookie 防绕过、SSRF 非法协议/元数据 IP 拦截、图片魔数校验）。
+  - `TimetableWeekParserTest`：使用 JUnit 5 `assumeTrue` 防脆断言，缺少本地私有模板时自动安全跳过（`Skipped: 1`）。
+- **前端单元测试**：
+  ```bash
+  npm --prefix frontend test
+  ```
+  最新实测：**`5 passed (5)`**（`dateUtils.test.ts`）。
+- **离线 AI 自动化评测基准**（详见 [`docs/EVALUATION_BENCHMARK.md`](docs/EVALUATION_BENCHMARK.md) 与 [`docs/ACCEPTANCE_REPORT.md`](docs/ACCEPTANCE_REPORT.md)）：
+  - HTML 沙箱恶意载荷拦截：**19/19 (100.0%)**；提示词注入主题拦截：**4/4 (100.0%)**；合法预置放行：**2/2 (100.0%)**；
+  - RAG 检索消融（10 条问句）：BM25 Recall@1/3/4 **100%**（`0.937 ms/query`），64 维向量 Recall@3/4 **100%**（`0.154 ms/query`）；
+  - 全学期合成压测（200 条事件 / 16 项考点 / 137 天热力图）：总耗时 **`30.73 ms`**，冲突避让 **`16/16`**、考前排期 **`16/16`**；
+  - JSON 抽取容错与拒收：合法变体容错 **3/3 (100.0%)**，非法载荷拦截 **4/4 (100.0%)**。
 
 ---
 
-## 五、核心功能链路
+## 五、核心功能全景
 
-1. **教务信息导入与流式抽取 (`/extract`)**：
-   - 支持粘贴文本、上传 `.txt`、`.xlsx` 表格及图片（识图模型转文字）。
-   - 系统提示词内置防 Prompt 注入隔离，通过 SSE 实时推送抽取进度，JSON 解析失败自动重试一次，前端支持人工核对、编辑、增删后批量入库。
-2. **周视图日历、冲突检测与负载热力图 (`/calendar`)**：
-   - 周视图按事件类型语义着色；纯函数检测完全重叠与部分重叠冲突（首尾相接不计冲突），以醒目卡片展示并支持点击定位。
-   - 按权重（考试 5 > 作业截止 3 > 课程 2 > 活动/通知 1）生成单色渐变学期热力图，标出 **「最空的一天」「最忙的一天」「最忙的一周」**。
-3. **RAG 自然语言问答 (`/qa`)**：
-   - 原文按段切片，以 `float32` BLOB 存入 SQLite 并通过余弦相似度检索 Top-4 片段（未配置向量模型时自动降级为 BM25 关键词检索）。
-   - SSE 流式输出回答，具备打字呼吸微光标与动态提示词「换一换」，底部列出引用的原文片段，点击即可跳转到日历对应事件。
-4. **知识点可视化工坊 (`/visualize`)**：
-   - 输入「冒泡排序」「TCP 三次握手」等算法或网络协议知识点，流式生成含滑块与控制按钮的单文件交互式 HTML。
-   - 后端执行严格安全校验（体积 ≤ 100KB、禁止任何外部网络请求与外链），前端置于 `sandbox="allow-scripts"`（无 `allow-same-origin`）的隔离 `iframe` 中渲染。
-5. **考前复习路径与 `.ics` 导出 (`/calendar`)**：
-   - 单科分离多科聚合，智能检测学期课表并经用户知情同意后一键提炼全科知识点考查细点体系；
-   - 按考试日期倒排知识点，自动避开冲突日并均衡每日负载写回日历；支持一键导出标准 `.ics` 文件导入手机日历。
-6. **多波段智能教务提醒体系（响应专家评审反馈）**：
-   - **RFC 5545 手机日历原生响铃闹钟 (`VALARM`)**：导出 `.ics` 时内嵌标准闹钟，导入 iPhone / 安卓日历后由**手机系统本地**响铃，默认考前 1 天 + 2 小时、作业截止前 1 天 + 3 小时、上课前 15 分钟。**首次提醒的提前量可在提醒中心 ⚙ 中自定义**（考试/作业 12 小时~3 天，上课 5 分钟~1 小时），导出时通过 `examLeadMinutes / deadlineLeadMinutes / classLeadMinutes` 参数生效。
-   - **顶栏智能教务提醒中心**：聚合临期考试倒计时、临期作业、排课冲突、今日课程、今日复习任务；**已结束的考试/作业/课程自动过滤**，每项支持 **「稍后提醒（1 小时）」与「忽略」**，角标计数随之减少，底部可一键恢复。状态按用户持久化于 `reminder_state` 表。
-   - **HTML5 Web Notifications 桌面通知**：页面打开期间，新出现的紧急项（同一项每天仅弹一次）会弹出系统桌面通知；「测试弹窗」使用真实的最紧急提醒内容。
-   - **"今天"按 `Asia/Shanghai` 计算**；当真实日期下没有任何提醒时，提醒中心提供「以示例日期 2026-11-11 查看提醒效果」入口，方便评审体验演示数据。
-   - **日历页**：置顶预警横幅；开学日期可自行设置（用于推算教学周，保存在浏览器本地），默认定位到「本周」。
-
-> **说明**：浏览器桌面通知需要页面处于打开状态；关闭网页后的提醒由手机日历 `VALARM` 闹钟承担（这是不依赖后台常驻服务的可靠方案）。
+1. **多模态课表导入、DeepSeek 图像理解与防提示词注入演示 (`/extract`)**：
+   - 支持周次 `.xls/.xlsx` 课表展开、文本粘贴、`.txt` 与 PNG/JPEG/WebP 图片上传（校验文件头魔数）；
+   - 集成 DeepSeek 图像理解（`deepseek-flash`）、原图与识别文本并排对照灯箱、防提示词注入测试样本及 Java 21 虚拟线程真异步 SSE 流式抽取。
+2. **学期日历、冲突智能调解与负载热力图 (`/calendar`)**：
+   - 纯函数 `[start, end)` 左闭右开区间检测重叠冲突，内置 `ConflictFreeSlotFinder` 生成无重叠改期槽位与请假协调说明，支持一键应用并同步更新 RAG 切片；
+   - 支持周课表卡片拖拽改期（保留跨午夜/多日天数跨度）、加权学期热力图（考试 5 / 作业截止 3 / 课程 2 / 活动通知 1）、逾期复习任务一键顺延重排；
+   - 一键离线 Canvas 导出「一学期，一张图」高清 PNG 海报与内嵌多级本地闹钟的 `.ics` 手机日历。
+3. **带思考链与动作卡片的 RAG 教务问答 (`/qa`)**：
+   - 向量余弦检索（无向量模型无缝降级 BM25），动态注入 `Asia/Shanghai` 基准时间防止跨周误判；
+   - 实时流式展示 4 步检索与推理时间轴、实时动态快捷提问、底部原文引用卡片一键定位日历，以及确认后写入日历的可执行动作卡片。
+4. **19 规则安全沙箱知识点可视化工坊 (`/visualize`)**：
+   - 流式生成单文件交互式算法/网络协议演示 HTML；后端校验体积 <= 100KB 与 19 类违禁规则（含外链、`fetch`/WS、`meta refresh`、`base`、`window.open`、`top/parent.location`、`form action`），前端 `sandbox="allow-scripts"`（无 `allow-same-origin`）隔离渲染并展示 4 步安全门禁条。
+5. **全站一致交互与纵深安全体系**：
+   - 全局 `Ctrl+K` 快捷命令与全学期搜索面板、智能自定义右键快捷菜单、Top-Layer 全局右上角轻提醒（`popover="manual"`）、统一 `CustomSelect` 与原生 `<dialog>` 模态框；
+   - 全链路 Token 消耗知情同意弹窗（支持免确认模式并于右上角提示实际消耗），1280px 提前响应式导航切换；
+   - 实时停用/降权会话拦截、登录会话 ID 轮换、CSRF 双重 Cookie 核验、AES-256-GCM 密钥加密、SSRF 协议/元数据 IP 拦截与禁随重定向、`Referrer-Policy` 响应头。
 
 ---
 
-## 附：界面截图
+## 六、系统演示动图与最新界面截图
 
-| 学期日历 + 提醒横幅 | 智能提醒中心 | 学期热力与负载 |
+### 完整界面演示动图
+
+![OneTerm 演示动图](docs/screenshots/demo.gif)
+
+### 核心界面截图（10 张实机采集）
+
+| 学期日历与近期日程提醒 | 冲突智能调解方案 | 顶栏日程提醒面板 |
 | :---: | :---: | :---: |
-| ![calendar](docs/screenshots/calendar.png) | ![reminders](docs/screenshots/reminders.png) | ![workload](docs/screenshots/workload.png) |
+| ![calendar](docs/screenshots/calendar.png) | ![conflict-resolve](docs/screenshots/conflict-resolve.png) | ![reminders](docs/screenshots/reminders.png) |
+
+| 快速测试提醒弹窗 | 学期负载统计 | 考前复习计划与逾期顺延 |
+| :---: | :---: | :---: |
+| ![quick-test](docs/screenshots/quick-test.png) | ![workload](docs/screenshots/workload.png) | ![review](docs/screenshots/review.png) |
+
+| 课表与 DeepSeek 识图导入 | 智能问答与推理思考链 | 可视化工坊与 4 步门禁 |
+| :---: | :---: | :---: |
+| ![extract](docs/screenshots/extract.png) | ![qa](docs/screenshots/qa.png) | ![visualize](docs/screenshots/visualize.png) |
+
+| 全局 Ctrl+K 快捷指令面板 |
+| :---: |
+| ![command-palette](docs/screenshots/command-palette.png) |
 
 ---
 
-## 七、仓库目录结构
+## 七、仓库与交付目录结构
 
 ```text
 OneTerm/
-├── OneTerm/                     # 【发行包】仓库外分发目录（不入库），其中 OneTerm/OneTerm/ 为独立 Jar 启动器版本、与外层为两个不同版本
-│   ├── oneterm.jar              # 全量可执行 Jar 包（后端服务 + 嵌入式前端 SPA）
-│   ├── start.bat                # Windows 一键启动脚本（直接唤起浏览器）
-│   ├── stop.bat                 # Windows 一键停止脚本
-│   ├── launch.bat               # 交互式管理启动器
-│   ├── README.md                # Jar 版独立说明
-│   ├── data/oneterm.db          # 预置全量示例 SQLite 数据库
-│   └── demo-launcher/           # 示例环境配置与数据集
-├── 项目源代码/                  # 【源码与依赖交付包】完整代码与离线依赖库
-│   ├── backend/                 # Spring Boot 4.1.1 + Java 21 后端源码
-│   │   ├── pom.xml
-│   │   ├── src/                 # 后端 Java 源码与资源
-│   │   └── lib/                 # 全部 115 个 Maven 依赖 Jar 包（支持离线）
-│   ├── frontend/                # React 18 + Vite 前端源码
-│   │   ├── package.json
-│   │   ├── src/                 # 前端 TypeScript 源码
-│   │   └── node_modules/        # 全部前端 npm 依赖包
-│   ├── data/                    # 示例数据与数据库
-│   ├── demo-launcher/           # 启动器控制台
-│   ├── docker/                  # 容器镜像构建文件
-│   └── docs/                    # PRD、接口契约与开发文档
-├── backend/                     # 后端工程主目录
-├── frontend/                    # 前端工程主目录
-├── data/                        # 运行数据库与课表模板
-├── demo-launcher/               # 原生启动器模块
-├── docs/                        # PRD、架构图与开发文档
-├── docker-compose.yml           # Docker Compose 一键编排配置
-├── start-demo.bat               # 根目录示例启动入口
+├── backend/                     # Spring Boot 4.1.1 + Java 21 后端工程（含 core 纯算法核）
+├── frontend/                    # React 18.3 + TypeScript + Vite 前端工程
+├── data/                        # 运行期 SQLite 数据库（不入库）
+├── demo-launcher/               # 启动器与全学期拟造示例数据集
+├── docker/                      # Dockerfile 与支持 SSE 的 Nginx 配置
+├── docs/                        # PRD、OpenAPI 契约、评测基准、验收报告、截图与 PDF 文档
+│   ├── prompts/                 # 00~08 主控、五子代理与完整对话历史快照
+│   ├── api/openapi.yaml         # OpenAPI 3.0 接口契约
+│   ├── EVALUATION_BENCHMARK.md  # 离线 AI 自动化评测基准报告
+│   ├── ACCEPTANCE_REPORT.md     # 全量验收核对报告
+│   ├── NATIONAL_TODO.md         # 冲刺收尾清单
+│   └── screenshots/             # 最新 10 张实机截图与 demo.gif
+├── OneTerm/                     # 独立分发交付目录（不入库）
+│   ├── 1_代码仓库与演进记录/     # 1.1 Git 日志、1.2 Prompt 快照与截图、1.3 完整源码
+│   ├── 2_复现性声明与10分钟极速重现/  # 精简 JRE、Jar 包、一键启停脚本与模板
+│   └── 3_演示视频与技术文档/     # 3.1 2K 演示视频、3.2 作品介绍文档 PDF
+├── .github/workflows/ci.yml     # GitHub Actions CI（JUnit 5 + Vitest + 构建）
+├── .env.example                 # 环境变量配置模板
+├── docker-compose.yml           # 容器编排配置
+├── WORKLOG.md                   # 工程改动留痕日志
 └── README.md                    # 本文档
 ```
