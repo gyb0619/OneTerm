@@ -54,6 +54,34 @@ paths:
         '423':
           $ref: '#/components/responses/AccountLocked'
 
+  /api/auth/register:
+    post:
+      tags: [auth]
+      summary: 自助注册普通用户账号
+      description: 校验用户名格式（2-32 位中英文、数字及 _ - .，禁止保留名 admin）、大小写不敏感唯一性与密码强度（8-64 位且同时包含字母与数字）。注册成功强制赋予 USER 权限与 100,000 每日 Token 额度，并自动轮换会话 ID 建立登录态。
+      x-subagent: subagent-E
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: 注册成功并自动登录，下发 HttpOnly Session Cookie 与 XSRF-TOKEN Cookie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: 用户名已被注册（大小写不敏感）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
   /api/auth/logout:
     post:
       tags: [auth]
@@ -1056,6 +1084,22 @@ components:
           type: string
         password:
           type: string
+
+    RegisterRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 32
+          pattern: '^[\p{L}\p{N}_.-]{2,32}$'
+          description: 用户名（禁止使用保留名 admin）
+        password:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: 密码需同时包含至少 1 个英文字母和 1 个数字
 
     UserProfileResponse:
       type: object

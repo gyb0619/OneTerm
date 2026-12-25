@@ -167,7 +167,7 @@
       「一学期 OneTerm」是一款面向在校大学生的全栈智能教务日程整合与考前复习规划系统。系统将分散在周次 Excel 课表、通知截图、班级群公告与作业截止提醒中的碎片信息收敛为一张全学期全景图，并将大语言模型（LLM）的多模态理解能力与确定性纯算法核深度结合，形成<b>「导入解析 &rarr; 冲突检测与智能调解 &rarr; 负载热力图 &rarr; 考前复习倒排 &rarr; 推理思考链 RAG 问答 &rarr; 19 规则安全沙箱可视化工坊 &rarr; 海报与手机日历导出」</b>的完整工程闭环。
     </p>
     <div class="cover-stats">
-      <div class="stat-pill"><div class="stat-num">85 + 5</div><div class="stat-lbl">后端与前端测试通过</div></div>
+      <div class="stat-pill"><div class="stat-num">88 + 5</div><div class="stat-lbl">后端与前端测试通过</div></div>
       <div class="stat-pill"><div class="stat-num">19 / 19</div><div class="stat-lbl">HTML 沙箱拦截率</div></div>
       <div class="stat-pill"><div class="stat-num">190 条</div><div class="stat-lbl">全学期拟造日程</div></div>
       <div class="stat-pill"><div class="stat-num">30.73 ms</div><div class="stat-lbl">200 事件压测耗时</div></div>
@@ -177,7 +177,7 @@
     <div><strong>作品名称：</strong>一学期 OneTerm</div>
     <div><strong>作品口号：</strong>一学期，一张图</div>
     <div><strong>开源仓库：</strong>https://github.com/gyb0619/OneTerm</div>
-    <div><strong>演进记录：</strong>main 分支 · 63 次细粒度 Git 提交</div>
+    <div><strong>演进记录：</strong>main 分支 · 65 次细粒度 Git 提交</div>
     <div><strong>后端技术栈：</strong>Java 21 · Spring Boot 4.1.1 · SQLite · Flyway</div>
     <div><strong>前端技术栈：</strong>React 18.3 · TS 5.6 · Vite 6.4 · Tailwind · ECharts</div>
     <div><strong>预置体验账号：</strong>示例信息 / Demo@123456（ADMIN）</div>
@@ -198,9 +198,9 @@
     <li class="l2">2.2 生产提示词工程对比与 XML 防注入边界实证</li>
     <li class="l2">2.3 八大核心产品与工程亮点</li>
     <li class="l1">三、AI 测试技术落地使用情况概述</li>
-    <li class="l2">3.1 全生命周期自动化测试体系（85 项 JUnit 5 + 5 项 Vitest）</li>
+    <li class="l2">3.1 全生命周期自动化测试体系（88 项 JUnit 5 + 5 项 Vitest）</li>
     <li class="l2">3.2 离线 AI 自动化评测基准报告（沙箱 / RAG / 压测 / 容错）</li>
-    <li class="l2">3.3 防御性安全回归测试实测（AuthAndSecurityTest 10/10）</li>
+    <li class="l2">3.3 防御性安全回归测试实测（AuthAndSecurityTest 13/13）</li>
     <li class="l2">3.4 五大真实 Bug 引导根治与 Prompt 迭代闭环实录</li>
     <li class="l1">四、关键技术、架构约束、安全纵深与可复现性论证</li>
     <li class="l2">4.1 模块化分层、纯算法核下沉与虚拟线程真异步 SSE</li>
@@ -274,7 +274,7 @@
 <table>
   <thead><tr><th style="width:9%">编号</th><th style="width:22%">功能模块</th><th style="width:69%">核心业务闭环与进阶能力说明</th></tr></thead>
   <tbody>
-    <tr><td><b>F1</b></td><td>账号安全与多租户隔离</td><td>BCrypt 散列、5 次锁号 10 分钟（HTTP 423）、实时停用/降权拦截、登录轮换会话 ID、CSRF 双 Cookie 核验、全表强制 <code>WHERE user_id = ?</code>。</td></tr>
+    <tr><td><b>F1</b></td><td>账号安全与多租户隔离</td><td>BCrypt 散列、自助注册（<code>POST /api/auth/register</code>，最小权限 <code>USER</code> 与防重名/弱密码）、5 次锁号 10 分钟（HTTP 423）、实时停用/降权拦截、登录/注册轮换会话 ID、CSRF 双 Cookie 核验、全表强制 <code>WHERE user_id = ?</code>。</td></tr>
     <tr><td><b>F2</b></td><td>多模态导入与防注入抽取</td><td>周次 <code>.xls/.xlsx</code> 展开、<code>.txt</code>、文本与 PNG/JPEG/WebP 魔数校验图片；DeepSeek 图像理解对照灯箱；防注入样本测试；虚拟线程 SSE 与失败重试。</td></tr>
     <tr><td><b>F3</b></td><td>周视图日历与智能调解</td><td>左闭右开检测冲突；<code>ConflictFreeSlotFinder</code> 推荐零重叠槽位与协调文案并一键应用；拖拽改期保留跨午夜天数跨度；加权热力图。</td></tr>
     <tr><td><b>F4</b></td><td>推理思考链 RAG 问答</td><td><code>float32</code> BLOB 余弦检索（无向量降级 BM25），动态注入 <code>Asia/Shanghai</code> 基准时间；4 步思考链时间轴、动态提问、引用跳转与动作卡片。</td></tr>
@@ -377,7 +377,7 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
 
 <h1 class="page-break">三、AI 测试技术落地使用情况概述</h1>
 <h2>3.1 全生命周期自动化测试体系（2026-12-25 实测）</h2>
-<div class="callout"><b>实测结论</b>：<code>mvn -B -f backend/pom.xml test</code> → <b><code>Tests run: 85, Failures: 0, Errors: 0, Skipped: 1</code>（BUILD SUCCESS）</b>；<code>npm --prefix frontend test</code> → <b><code>5 passed (5)</code></b>；<code>npm --prefix frontend run build</code> 零错误（<code>Skipped: 1</code> 为 <code>TimetableWeekParserTest</code> 使用 <code>assumeTrue</code> 防脆保护）。</div>
+<div class="callout"><b>实测结论</b>：<code>mvn -B -f backend/pom.xml test</code> → <b><code>Tests run: 88, Failures: 0, Errors: 0, Skipped: 1</code>（BUILD SUCCESS）</b>；<code>npm --prefix frontend test</code> → <b><code>5 passed (5)</code></b>；<code>npm --prefix frontend run build</code> 零错误（<code>Skipped: 1</code> 为 <code>TimetableWeekParserTest</code> 使用 <code>assumeTrue</code> 防脆保护）。</div>
 
 <h2>3.2 离线 AI 自动化评测基准报告（AiEvaluationBenchmarkTest）</h2>
 <table>
@@ -392,7 +392,7 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
   </tbody>
 </table>
 
-<h2>3.3 防御性安全回归测试实测（AuthAndSecurityTest 10/10）</h2>
+<h2>3.3 防御性安全回归测试实测（AuthAndSecurityTest 13/13）</h2>
 <table>
   <thead><tr><th style="width:48%">测试用例名称</th><th style="width:42%">安全验证目标</th><th style="width:10%">结果</th></tr></thead>
   <tbody>
@@ -406,6 +406,9 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
     <tr><td><code>postWithSessionCookieWithoutCsrfHeaderReturns403</code></td><td>仅携会话 Cookie 缺 CSRF 头写请求返回 403</td><td>通过</td></tr>
     <tr><td><code>adminLlmConfigRejectsUnsafeUrlSchemesAndMetadataIp</code></td><td>拒绝 <code>file://</code> 与 <code>169.254.169.254</code> 等危险地址</td><td>通过</td></tr>
     <tr><td><code>spoofedImageUploadRejectedByMagicBytes</code></td><td>伪造 <code>.png</code> 后缀纯文本文件魔数校验拦截</td><td>通过</td></tr>
+    <tr><td><code>registerCreatesNormalUserLogsInAndEnforcesUserRole</code></td><td>自助注册赋予 <code>USER</code> 权限并拦截管理接口 403</td><td>通过</td></tr>
+    <tr><td><code>registerRejectsDuplicateReservedOrWeakCredentials</code></td><td>拦截重复用户名（409）、保留名与弱密码（400）</td><td>通过</td></tr>
+    <tr><td><code>registerRotatesSessionIdAndIsolatesDataFromDemoUser</code></td><td>注册轮换会话 ID 且与演示账号数据隔离</td><td>通过</td></tr>
   </tbody>
 </table>
 
@@ -468,7 +471,7 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
 
 <h1 class="page-break">五、项目相关的图片/照片（12 张实机界面全景）</h1>
 <p>以下 12 张配图均于 <code>2026-12-25</code> 从运行中的 <code>http://localhost:8789/</code>（<code>1440&times;900</code>）实机采集，使用相对路径 <code>screenshots/*.png</code> 引用，支持离线预览：</p>
-<figure><img src="screenshots/login.png" alt="登录门户" /><figcaption>图 5-1 登录门户（/login）—— 学院风居中卡片，预填体验账号一键进入</figcaption></figure>
+<figure><img src="screenshots/login.png" alt="登录与自助注册门户" /><figcaption>图 5-1 登录与自助注册门户（/login）—— 分段切换支持预填体验或注册独立普通账号</figcaption></figure>
 <figure><img src="screenshots/calendar.png" alt="学期日历主视图" /><figcaption>图 5-2 学期周视图日历、近期日程提醒横幅与统一 CustomSelect（/calendar）</figcaption></figure>
 <figure class="page-break"><img src="screenshots/conflict-resolve.png" alt="冲突智能调解" /><figcaption>图 5-3 排课冲突 AI 智能调解（无重叠空闲槽位 + 顶层右上角 Token 消耗轻提醒）</figcaption></figure>
 <figure><img src="screenshots/reminders.png" alt="顶栏日程提醒面板" /><figcaption>图 5-4 顶栏智能日程提醒抽屉（支持忽略、延后 1 小时与自定义提前量）</figcaption></figure>
@@ -486,14 +489,14 @@ mvn -B -f backend/pom.xml test && mvn -f backend/pom.xml spring-boot:run</code><
 
 <h1>七、项目原创性与细粒度演进记录说明</h1>
 <div class="callout"><b>从零构建声明</b>：本项目<b>并非在任何已有开源项目或他人代码基础上修改优化而来</b>，而是从零（0 &rarr; 1）完成需求定义（<code>docs/PRD.md</code>）、契约冻结（<code>docs/api/openapi.yaml</code>）、数据库迁移建模（<code>V1__init.sql ~ V3__reminder_state.sql</code>）、前后端全栈实现、离线评测基准与终审安全加固。</div>
-<p>开源仓库 <code>https://github.com/gyb0619/OneTerm</code>（<code>main</code> 分支）完整保留了 <b>63 次细粒度 Git 提交记录</b>，并在 <code>docs/prompts/</code> 与 <code>1.2_AI对话历史与Prompt快照/</code> 归档了 00~08 全套 Prompt 与对话链快照。</p>
+<p>开源仓库 <code>https://github.com/gyb0619/OneTerm</code>（<code>main</code> 分支）完整保留了 <b>65 次细粒度 Git 提交记录</b>，并在 <code>docs/prompts/</code> 与 <code>1.2_AI对话历史与Prompt快照/</code> 归档了 00~08 全套 Prompt 与对话链快照。</p>
 <table>
   <thead><tr><th style="width:22%">演进阶段</th><th style="width:16%">提交范围</th><th style="width:62%">代表性演进脉络</th></tr></thead>
   <tbody>
     <tr><td><b>阶段 0：契约与骨架</b></td><td>第 1 ~ 10 次</td><td><code>556eea0</code> PRD 与主控 Prompt &rarr; <code>611f08d</code> OpenAPI 3.0 &rarr; <code>248dd1c</code> Flyway 骨架 &rarr; <code>a2e1ea2</code> LlmGateway 与 Mock。</td></tr>
     <tr><td><b>阶段 1：五子代理并行</b></td><td>第 11 ~ 29 次</td><td>抽取、日历纯算法核、RAG 检索、HTML 沙箱、AES-256-GCM 管理路由独立落地并附单测。</td></tr>
     <tr><td><b>阶段 2：集成与体验打磨</b></td><td>第 30 ~ 53 次</td><td>集成联调、SQLite 死锁修复、RAG 基准时间注入、Portal 弹窗根治、提醒体系与 <code>jlink</code> 发行包。</td></tr>
-    <tr><td><b>国赛冲刺与安全终审</b></td><td>第 54 ~ 63 次</td><td>虚拟线程 SSE、冲突智能调解、思考链与动作卡片、DeepSeek 视觉与 190 条数据集、统一顶层交互组件、13 项安全/Bug 根治、评测基准及文档全套同步。</td></tr>
+    <tr><td><b>国赛冲刺与安全终审</b></td><td>第 54 ~ 65 次</td><td>虚拟线程 SSE、冲突智能调解、思考链与动作卡片、DeepSeek 视觉与 190 条数据集、统一顶层交互组件、13 项安全/Bug 根治、评测基准、自助注册双模式门户及文档与最终压缩包同步。</td></tr>
   </tbody>
 </table>
 </body>

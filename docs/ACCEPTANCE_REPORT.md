@@ -13,7 +13,7 @@
 | 3 | **Mock 模式下全流程可跑通** | **通过** | 当 `ONETERM_MOCK=true` 或无有效模型配置时，`RoutingLlmGateway` 自动委托 `MockLlmGateway`，模拟逐字 SSE 流式输出、识图、64 维归一化向量及预置可视化 HTML，无需外部 API Key 即可跑通全链路。 |
 | 4 | **超出每日 token 额度时给出友好提示** | **通过** | `RoutingLlmGateway` 在每次调用（含对话、抽取、问答、可视化、识图、向量）前汇总当日（`Asia/Shanghai` 0 点起）已用 Token，达到或超过 `daily_token_limit` 时返回 HTTP `429`（`QUOTA_EXCEEDED`），由 `AdminAndQuotaGatewayTest` 验证。 |
 | 5 | **用户间数据严格隔离** | **通过** | 全部业务表（`events`、`chunks`、`review_topics`、`visualizations`、`usage_log`、`qa_history`、`reminder_state`）均带 `user_id` 字段，所有读写删 SQL 强制绑定当前登录 `userId`；跨用户越权访问一律返回 `404 NOT_FOUND`。 |
-| 6 | **单元测试与前端构建在 CI 中通过** | **通过** | `.github/workflows/ci.yml` 已配置后端 JUnit 5 测试、前端 Vitest 测试与 `tsc -b && vite build` 构建；最新本地实测：后端 **85 项运行，0 失败，0 错误，1 跳过（`assumeTrue`）**；前端 **5/5 通过**；生产构建零错误。 |
+| 6 | **单元测试与前端构建在 CI 中通过** | **通过** | `.github/workflows/ci.yml` 已配置后端 JUnit 5 测试、前端 Vitest 测试与 `tsc -b && vite build` 构建；最新本地实测：后端 **88 项运行，0 失败，0 错误，1 跳过（`assumeTrue`）**；前端 **5/5 通过**；生产构建零错误。 |
 
 ---
 
@@ -21,7 +21,7 @@
 
 | 模块 | PRD 专项验收标准 | 核对结果 |
 | :--- | :--- | :--- |
-| **F1 账号与权限** | 未登录访问任何业务接口返回 401；连续失败 5 次锁定 10 分钟（返回 423）；用户 A 无法读取用户 B 数据；停用账号旧 Session 立即失效；登录轮换会话 ID。 | **通过**（`AuthAndSecurityTest` 10/10 覆盖） |
+| **F1 账号与权限** | 未登录访问任何业务接口返回 401；支持自助注册普通账号（`POST /api/auth/register`，强制 `USER` 最小权限、防重名/保留名/弱密码）；连续失败 5 次锁定 10 分钟（返回 423）；用户 A 无法读取用户 B 数据；停用账号旧 Session 立即失效；登录与注册均轮换会话 ID。 | **通过**（`AuthAndSecurityTest` 13/13 覆盖） |
 | **F2 导入与抽取** | 抽取结果保留原文 `sourceText`；JSON 解析失败自动重试一次；XML 数据边界防提示词注入；上传图片校验 PNG/JPEG/WebP 魔数头。 | **通过**（`EventJsonParserTest`、`ExtractAndEventIntegrationTest` 与 `AuthAndSecurityTest` 覆盖） |
 | **F3 日历与冲突** | 纯函数检测完全/部分重叠冲突，首尾相接不误判；支持跨午夜重叠；标注最空天、最忙天、最忙周。 | **通过**（`ConflictDetectorTest`、`WorkloadCalculatorTest` 与 `AiEvaluationBenchmarkTest` 覆盖） |
 | **F4 RAG 问答** | 向量以 `float32` BLOB 存 SQLite，余弦相似度检索 Top-4，无向量模型自动降级 BM25；支持动态注入 `Asia/Shanghai` 基准时间与引用跳转。 | **通过**（`QaCoreTest`、`QaServiceIntegrationTest` 与消融基准覆盖） |

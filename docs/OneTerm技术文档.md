@@ -1,7 +1,7 @@
 # 一学期 OneTerm 技术参考文档
 
 **作品名称**：一学期 OneTerm（口号：一学期，一张图）  
-**交付版本**：`v1.0.0`（2026-12-25 终版，含 63 次细粒度 Git 提交演进）  
+**交付版本**：`v1.0.0`（2026-12-25 终版，含 65 次细粒度 Git 提交演进）  
 **开源仓库**：`https://github.com/gyb0619/OneTerm`  
 **技术栈**：React `18.3.1` + TypeScript `~5.6.2` + Vite `6.4` + Tailwind CSS `3.4` + Zustand `5.0` + ECharts `5.6` | Spring Boot `4.1.1` (JDK `21` 虚拟线程) + SQLite WAL + Flyway V1~V3 + Apache POI `5.4.0`  
 
@@ -33,12 +33,12 @@
 ## 三、系统架构与关键模块
 
 ### 3.1 前端架构（`frontend/src/`）
-- **业务特性模块（`features/`）**：`auth/`（预填登录门户）、`calendar/`（周视图、拖拽改期、冲突调解弹窗、ECharts 负载统计、复习计划、快速测试提醒弹窗、离线海报 `posterExporter.ts`）、`extract/`（周次课表与 AI 多模态导入、防注入样本、原图灯箱、Blob URL 自动回收）、`qa/`（动态实时快捷提问、4 步思考链时间轴、引用卡片、可执行动作卡片）、`visualize/`（4 步安全门禁条、无同源沙箱预览、源码切换）、`admin/`（模型双支持管理、用户额度与调用日志）。
+- **业务特性模块（`features/`）**：`auth/`（预填登录与自助注册双模式门户，含交互后校验与显隐密码）、`calendar/`（周视图、拖拽改期、冲突调解弹窗、ECharts 负载统计、复习计划、快速测试提醒弹窗、离线海报 `posterExporter.ts`）、`extract/`（周次课表与 AI 多模态导入、防注入样本、原图灯箱、Blob URL 自动回收）、`qa/`（动态实时快捷提问、4 步思考链时间轴、引用卡片、可执行动作卡片）、`visualize/`（4 步安全门禁条、无同源沙箱预览、源码切换）、`admin/`（模型双支持管理、用户额度与调用日志）。
 - **共享层（`shared/`）**：`Modal.tsx`（原生 `<dialog>.showModal()` 锁定底层 `inert`、点外关闭、降级 Portal 下拉兼容）、`ToastHost.tsx`（`popover="manual"` + `latestToastId` 重升 Top Layer）、`CustomSelect.tsx`（替换全部 14 处原生 `<select>`）、`TokenConfirmModal.tsx`、`CommandPaletteModal.tsx`、`ContextCommandMenu.tsx`、`ReminderCenter.tsx`（支持忽略/延后/自定义提前量与带时间戳 `tag` 防折叠桌面通知）、`httpClient.ts`（自动附带 `X-XSRF-TOKEN`）与 `useSseStream.ts`。
 
 ### 3.2 后端架构（`backend/src/main/java/com/oneterm/`）
 共 8 个高内聚业务包，严格遵循 **Controller 轻薄化 -> Service 编排事务 -> `core` 纯算法核无框架依赖**：
-- `auth/`：`SecurityConfig`（`ActiveUserStatusFilter` 实时核验停用/降权、`CSRF` 双 Cookie 核验、`Referrer-Policy`）、`AuthService`（BCrypt、5 次锁号 `423`、`changeSessionId()` 防会话固定）、`AdminInitializer`。
+- `auth/`：`SecurityConfig`（`ActiveUserStatusFilter` 实时核验停用/降权、`CSRF` 双 Cookie 核验、`Referrer-Policy`）、`AuthService`（BCrypt、自助注册最小权限 `USER`、5 次锁号 `423`、`changeSessionId()` 防会话固定）、`AdminInitializer`。
 - `admin/`：`AdminController` & `AdminService`（用户额度管理、`validateSafeBaseUrl` SSRF 拦截、`llm_config` AES-256-GCM 加密与尾号脱敏）。
 - `extract/`：`ExtractController`、`EventController`、`ExtractService`（PNG/JPEG/WebP 魔数校验、虚拟线程异步 SSE）、`EventService`（入库同步 RAG 切片）、`core/`（`EventJsonParser`、`SpreadsheetTextExtractor`、`TimetableWeekParser`）。
 - `calendar/`：`CalendarController`、`CalendarService`、`ReminderService`、`ReminderStateRepository`、`core/`（`ConflictDetector`、`ConflictFreeSlotFinder`、`WorkloadCalculator`、`ReviewPathScheduler`、`IcsExporter`、`CalendarTimeUtils`）。
@@ -71,7 +71,7 @@
 
 ## 六、自动化测试、评测基准与快速部署
 
-- **后端测试**：`mvn -B -f backend/pom.xml test` → **85 项运行，0 失败，0 错误，1 项跳过**（`TimetableWeekParserTest` 使用 `assumeTrue` 防脆跳过）；`AuthAndSecurityTest` **10/10** 通过。
+- **后端测试**：`mvn -B -f backend/pom.xml test` → **88 项运行，0 失败，0 错误，1 项跳过**（`TimetableWeekParserTest` 使用 `assumeTrue` 防脆跳过）；`AuthAndSecurityTest` **13/13** 通过。
 - **离线评测基准（`AiEvaluationBenchmarkTest`）**：恶意 HTML 拦截 **19/19 (100.0%)**、注入主题拦截 **4/4**、RAG 消融 Recall@3 **100%**（BM25 `0.937 ms` / 向量 `0.154 ms`）、200 事件压测 **`30.73 ms`**、JSON 容错/拒收 **3/3 · 4/4**。
 - **前端测试与构建**：`npm --prefix frontend test` → **5/5 通过**；`npm --prefix frontend run build` → 0 错误。
 - **10 分钟极速复现**：进入 `OneTerm/2_复现性声明与10分钟极速重现/` 双击 `start.bat`（内置裁剪 OpenJDK `21` `jre/`、最新 `oneterm.jar` 与零密钥干净 `data/oneterm.db`），访问 `http://localhost:8789/`；预置体验账号：`示例信息` / `Demo@123456`（ADMIN）。

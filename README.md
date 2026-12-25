@@ -98,8 +98,8 @@ docker compose up --build -d
   ```bash
   mvn -B -f backend/pom.xml test
   ```
-  最新实测：**`Tests run: 85, Failures: 0, Errors: 0, Skipped: 1`（`BUILD SUCCESS`）**。
-  - `AuthAndSecurityTest`：**10/10 通过**（覆盖 401/403、连续 5 次锁号 423、停用账号旧 Session 立即失效、登录会话 ID 轮换、CSRF Cookie 防绕过、SSRF 非法协议/元数据 IP 拦截、图片魔数校验）。
+  最新实测：**`Tests run: 88, Failures: 0, Errors: 0, Skipped: 1`（`BUILD SUCCESS`）**。
+  - `AuthAndSecurityTest`：**13/13 通过**（覆盖 401/403、连续 5 次锁号 423、停用账号旧 Session 立即失效、登录/注册会话 ID 轮换、自助注册 `201` 与最小权限 `USER`、重复/保留名/弱密码校验、CSRF Cookie 防绕过、SSRF 非法协议/元数据 IP 拦截、图片魔数校验）。
   - `TimetableWeekParserTest`：使用 JUnit 5 `assumeTrue` 防脆断言，缺少本地私有模板时自动安全跳过（`Skipped: 1`）。
 - **前端单元测试**：
   ```bash
@@ -117,6 +117,7 @@ docker compose up --build -d
 ## 五、核心功能全景
 
 1. **多模态课表导入、DeepSeek 图像理解与防提示词注入演示 (`/extract`)**：
+   - 登录页支持「账号登录 / 注册新账号」切换（`POST /api/auth/register`，默认赋予 `USER` 权限与 `100,000` 每日额度，校验用户名格式与密码强度）；
    - 支持周次 `.xls/.xlsx` 课表展开、文本粘贴、`.txt` 与 PNG/JPEG/WebP 图片上传（校验文件头魔数）；
    - 集成 DeepSeek 图像理解（`deepseek-flash`）、原图与识别文本并排对照灯箱、防提示词注入测试样本及 Java 21 虚拟线程真异步 SSE 流式抽取。
 2. **学期日历、冲突智能调解与负载热力图 (`/calendar`)**：

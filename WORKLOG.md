@@ -256,3 +256,20 @@
 1. **补采截图**：新增 `docs/screenshots/login.png` 与 `docs/screenshots/admin.png`（接口密钥脱敏展示 `****de94`），重建 12 帧 `docs/screenshots/demo.gif`。
 2. **新增 6 份标准文档**：`docs/API_CONTRACT.md`、`docs/OneTerm技术文档.md`、`docs/OneTerm-演示视频讲解脚本.md`、`docs/作品介绍文档.md`、`docs/作品介绍文档.html`（全部配图采用相对路径 `screenshots/*.png`）、`docs/比赛提交清单与自查表.md`。
 3. **统一 PDF 导出与全目录同步**：由 `docs/作品介绍文档.html` 导出 `docs/OneTerm-作品介绍文档.pdf`，字节一致同步至 `3.2_OneTerm-作品介绍文档.pdf`、`3.3_工程契约与参考附件/作品介绍文档.pdf` 与 `1.3_完整项目源代码/docs/OneTerm-作品介绍文档.pdf`；完整同步 `3.3_工程契约与参考附件/`、`2_复现性声明与10分钟极速重现/docs/screenshots/`、`1.3_完整项目源代码/docs/` 与两份 `README.md`。
+
+---
+
+## 2026-12-25 23:06 — 新增登录页自助注册功能、同步全套文档/PDF 并重新打包交付包
+
+### 一、改动原因
+响应用户反馈（登录页缺少注册新账号入口），补齐带完整安全校验的自助注册接口与双模式登录/注册界面，同步更新全量接口契约、验收报告、作品介绍文档、PDF 与 `OneTerm/` 交付包并重新压缩 `OneTerm/OneTerm.zip`。
+
+### 二、核心变动范围
+1. **后端认证与安全**：`AuthDtos.java` 新增 `RegisterRequest`；`AuthController.java` 新增 `POST /api/auth/register`（`201 Created`）；`SecurityConfig.java` 放行公开访问与 CSRF 注册入口；`AuthService.java` 校验用户名格式（2-32 位中英文/数字/`_.-`）、禁止保留名 `admin`、校验密码强度（8-64 位含字母+数字）、大小写不敏感查重（`409 CONFLICT`）及异常兜底、强制最小权限 `USER` 与 `100,000` 每日额度，并复用 `establishSession` 执行 `changeSessionId()` 防会话固定。
+2. **前端登录/注册门户**：`frontend/src/features/auth/index.tsx` 新增「账号登录 / 注册新账号」分段切换、`autocomplete="username"` / `"new-password"`、`spellcheck="false"`、`Eye`/`EyeOff` 显隐开关及表单上方规则提示；`frontend/src/index.css` 补充 `.auth-field-input:user-invalid` 交互后校验反馈。
+3. **回归测试与文档同步**：`AuthAndSecurityTest.java` 新增 3 项注册安全测试（升至 `13/13`）；同步更新 `README.md`、`docs/API_CONTRACT.md`、`docs/api/openapi.yaml`、`docs/ACCEPTANCE_REPORT.md`、`docs/OneTerm技术文档.md`、`docs/作品介绍文档.md`、`docs/作品介绍文档.html`、`docs/OneTerm-演示视频讲解脚本.md`、`docs/比赛提交清单与自查表.md`，重拍 `login.png` 并重建 `demo.gif` 及同源 PDF。
+
+### 三、自测验证结果
+1. **前端验证**：`vitest` `5/5` 通过；`tsc -b && vite build` 零错误。
+2. **后端验证**：`mvn -B -f backend/pom.xml test` 输出 `Tests run: 88, Failures: 0, Errors: 0, Skipped: 1`（`AuthAndSecurityTest 13/13`、`AiEvaluationBenchmarkTest 4/4`）；新打包 `oneterm-backend-0.1.0-SNAPSHOT.jar`（`65,185,674 B`）。
+3. **实机冒烟**：使用发行包内置 `jre/` 启动新 JAR 监听 `8789` 端口（`2.272 s` 就绪）；实测 `POST /api/auth/register`（`201`，`USER`，`100000`）、`GET /api/auth/me`（`200`）、`GET /api/admin/users`（`403`）、`GET /api/events`（`200`，空隔离）通过，测试用户已即时清理。

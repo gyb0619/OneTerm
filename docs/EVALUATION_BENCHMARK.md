@@ -69,7 +69,7 @@ npm --prefix frontend test
 
 ---
 
-## 六、防御性安全回归测试实测（`AuthAndSecurityTest` 10/10）
+## 六、防御性安全回归测试实测（`AuthAndSecurityTest` 13/13）
 
 | 测试用例 | 安全验证目标 | 实测结果 |
 |---|---|---|
@@ -83,3 +83,6 @@ npm --prefix frontend test
 | `postWithSessionCookieWithoutCsrfHeaderReturns403` | 仅携 `ONETERM_SESSION` Cookie 缺 `X-XSRF-TOKEN` 头写请求返回 `403` | 通过 |
 | `adminLlmConfigRejectsUnsafeUrlSchemesAndMetadataIp` | 模型 `baseUrl` 拒绝 `file://` 与 `169.254.169.254` 等非 HTTP/元数据目标 | 通过 |
 | `spoofedImageUploadRejectedByMagicBytes` | 伪造 `.png` 后缀的纯文本上传由文件头魔数校验拦截返回 `400` | 通过 |
+| `registerCreatesNormalUserLogsInAndEnforcesUserRole` | 自助注册强制赋予 `USER` 权限与 `100,000` 额度并拦截 `/api/admin/**` 返回 `403` | 通过 |
+| `registerRejectsDuplicateReservedOrWeakCredentials` | 拦截大小写重复用户名（`409`）、保留名 `admin` 与弱密码（`400`） | 通过 |
+| `registerRotatesSessionIdAndIsolatesDataFromDemoUser` | 注册成功后轮换会话 ID，且新账号与演示账号数据严格隔离 | 通过 |
