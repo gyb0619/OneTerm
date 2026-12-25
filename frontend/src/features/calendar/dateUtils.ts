@@ -51,6 +51,20 @@ export function addDays(dateStr: string, offsetDays: number): string {
 }
 
 /**
+ * 计算两个 YYYY-MM-DD 日期之间的整天数差（end - start）
+ */
+export function daysBetween(startDateStr: string, endDateStr: string): number {
+  const [y1, m1, d1] = startDateStr.slice(0, 10).split('-').map(Number);
+  const [y2, m2, d2] = endDateStr.slice(0, 10).split('-').map(Number);
+  if ([y1, m1, d1, y2, m2, d2].some((n) => Number.isNaN(n))) {
+    return 0;
+  }
+  const ms1 = Date.UTC(y1, m1 - 1, d1);
+  const ms2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((ms2 - ms1) / (24 * 60 * 60 * 1000));
+}
+
+/**
  * 获取某一周（周一为起点）的 7 天信息
  */
 export function getWeekDays(weekMondayStr: string): Array<{
@@ -147,8 +161,8 @@ function formatUtcDate(dt: Date): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-export const DEFAULT_SEMESTER_START = '2026-08-24';
-export const DEFAULT_TOTAL_WEEKS = 21;
+export const DEFAULT_SEMESTER_START = '2026-08-31';
+export const DEFAULT_TOTAL_WEEKS = 20;
 
 /**
  * 根据日期计算其属于学期的第几周（以 semesterStart 周一为第 1 周）

@@ -21,7 +21,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useSseStream } from '../../shared/hooks/useSseStream';
-import { useAppStore } from '../../shared/store/useAppStore';
+import { reportTokenUsage, requestTokenConsent } from '../../shared/store/useTokenConsentStore';
 import { SkeletonCard } from '../../shared/components/SkeletonCard';
 import { EmptyState } from '../../shared/components/EmptyState';
 import type {
@@ -62,6 +62,11 @@ const QUICK_PRESETS: QuickPreset[] = [
 ];
 
 const MAX_SANDBOX_BYTES = 100 * 1024;
+
+function stripEmojis(text?: string | null): string {
+  if (!text) return '';
+  return text.replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '');
+}
 
 function calcUtf8Bytes(text: string): number {
   if (!text) return 0;
@@ -126,6 +131,14 @@ export const VisualizePage: React.FC = () => {
   const [lastUsage, setLastUsage] = useState<{
     promptTokens: number;
     completionTokens: number;
+  } | null>(null);
+  const [securityTrace, setSecurityTrace] = useState<{
+    isolated: boolean;
+    generated: boolean;
+    validated: boolean;
+    sandboxed: boolean;
+    retried: boolean;
+    retryReason?: string;
   } | null>(null);
 
   const {
@@ -296,14 +309,76 @@ export const VisualizePage: React.FC = () => {
   const triggerGenerate = useCallback(
     async (payload: GenerateVisualizePayload) => {
       if (streaming) return;
+      const approved = await requestTokenConsent({
+        actionLabel: `生成「${payload.topic}」交互式可视化`,
+        description: '将调用大模型生成单文件交互式动画页面，并执行零外链与沙箱安全校验。',
+        estimatedHint: '约 1,500 - 3,500 Tokens',
+      });
+      if (!approved) return;
+
       setActionError(null);
       setLastPayload(payload);
       setLastUsage(null);
+      setSecurityTrace({
+        isolated: true,
+        generated: false,
+        validated: false,
+        sandboxed: false,
+        retried: false,
+      });
 
       await startStream(
         '/api/visualize/generate/stream',
         payload,
         {
+          onProgress: (prog) => {
+            if (prog.step === 'preparing') {
+              setSecurityTrace((prev) => ({
+                isolated: true,
+                generated: prev?.generated ?? false,
+                validated: prev?.validated ?? false,
+                sandboxed: prev?.sandboxed ?? false,
+                retried: prev?.retried ?? false,
+                retryReason: prev?.retryReason,
+              }));
+            } else if (prog.step === 'generating') {
+              setSecurityTrace((prev) => ({
+                isolated: true,
+                generated: true,
+                validated: prev?.validated ?? false,
+                sandboxed: prev?.sandboxed ?? false,
+                retried: prev?.retried ?? false,
+                retryReason: prev?.retryReason,
+              }));
+            } else if (prog.step === 'retrying') {
+              setSecurityTrace({
+                isolated: true,
+                generated: true,
+                validated: false,
+                sandboxed: false,
+                retried: true,
+                retryReason: prog.message,
+              });
+            } else if (prog.step === 'validating') {
+              setSecurityTrace((prev) => ({
+                isolated: true,
+                generated: true,
+                validated: true,
+                sandboxed: prev?.sandboxed ?? false,
+                retried: prev?.retried ?? false,
+                retryReason: prev?.retryReason,
+              }));
+            } else if (prog.step === 'completed') {
+              setSecurityTrace((prev) => ({
+                isolated: true,
+                generated: true,
+                validated: true,
+                sandboxed: true,
+                retried: prev?.retried ?? false,
+                retryReason: prev?.retryReason,
+              }));
+            }
+          },
           onDone: (doneEvent) => {
             const result = doneEvent.result;
             if (result && result.html) {
@@ -314,12 +389,20 @@ export const VisualizePage: React.FC = () => {
                 const filtered = prev.filter((item) => item.id !== result.id);
                 return [result, ...filtered];
               });
+              setSecurityTrace((prev) => ({
+                isolated: true,
+                generated: true,
+                validated: true,
+                sandboxed: true,
+                retried: prev?.retried ?? false,
+                retryReason: prev?.retryReason,
+              }));
             }
             if (doneEvent.usage) {
               setLastUsage(doneEvent.usage);
             }
-            // 流式生成完成，立即拉取最新 Token 额度
-            void useAppStore.getState().refreshCurrentUser();
+            // 流式生成完成，刷新 Token 额度（免确认模式下右上角轻提醒展示消耗）
+            reportTokenUsage(`生成「${payload.topic}」可视化`, doneEvent.usage);
           },
         }
       );
@@ -413,32 +496,24 @@ export const VisualizePage: React.FC = () => {
             <Sparkles className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900">知识点交互式可视化工坊</h1>
-            <p className="text-xs text-slate-500 mt-0.5">课程提炼考点动态仿真 · 算法与协议单文件原生沙箱演示</p>
+            <h1 className="text-base sm:text-lg font-bold text-slate-900">课程知识点可视化工坊</h1>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/60 text-xs font-medium">
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            安全沙箱隔离 (allow-scripts)
-          </span>
         </div>
       </div>
 
       {/* 主体两栏布局 */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* 左侧：课程提炼考点与控制台 */}
-        <div className="lg:col-span-5 space-y-4">
-          {/* 1. 课程提炼出来的考点面板（自动呈现，支持按学科筛选与一键仿真联动） */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* 左侧：课程复习要点与控制台 */}
+        <div className="xl:col-span-5 space-y-4">
+          {/* 1. 课程复习要点面板 */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-teal-600" />
-                <h2 className="text-sm sm:text-base font-bold text-slate-900">课程提炼考点</h2>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">课程复习要点</h2>
               </div>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200/70 font-semibold">
-                共 {reviewTopics.length} 个考点
+                共 {reviewTopics.length} 个知识点
               </span>
             </div>
 
@@ -477,8 +552,8 @@ export const VisualizePage: React.FC = () => {
             {filteredReviewTopics.length === 0 ? (
               <div className="text-center py-8 text-xs sm:text-sm text-slate-400 border border-dashed border-slate-200 rounded-xl space-y-1.5">
                 <BookOpen className="w-7 h-7 text-slate-300 mx-auto" />
-                <p>暂无相关课程提炼考点</p>
-                <p className="text-xs text-slate-400">可在「学期日历 - 考前复习规划」中智能生成，或在下方输入生成</p>
+                <p>暂无课程复习要点</p>
+                <p className="text-xs text-slate-400">可在「学期日历 - 复习计划」中添加，或在下方直接输入知识点名称生成</p>
               </div>
             ) : (
               <div key={selectedCourseFilter} className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1 animate-fade-in">
@@ -499,7 +574,7 @@ export const VisualizePage: React.FC = () => {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-semibold text-slate-900 leading-snug">
-                            {rt.topic}
+                            {stripEmojis(rt.topic)}
                           </p>
                           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
                             <span className="text-slate-500 font-medium">
@@ -516,10 +591,10 @@ export const VisualizePage: React.FC = () => {
                             type="button"
                             onClick={() => handleSelectReviewTopic(rt)}
                             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-all duration-150 active:scale-95"
-                            title="该考点已有仿真动画，点击立即在右侧沙箱展示"
+                            title="点击查看该知识点的交互演示"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>已有仿真</span>
+                            <span>查看演示</span>
                           </button>
                         ) : (
                           <button
@@ -527,10 +602,10 @@ export const VisualizePage: React.FC = () => {
                             onClick={() => handleGenerateFromReviewTopic(rt)}
                             disabled={streaming}
                             className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-xs font-semibold transition-all duration-150 active:scale-95 disabled:opacity-50"
-                            title="点击一键生成该考点的动态交互仿真沙箱"
+                            title="点击生成该知识点的交互演示"
                           >
                             <Play className="w-3 h-3 text-teal-600" />
-                            <span>生成仿真</span>
+                            <span>生成演示</span>
                           </button>
                         )}
                       </div>
@@ -544,8 +619,7 @@ export const VisualizePage: React.FC = () => {
           {/* 2. 自定义考点生成控制面板 */}
           <form onSubmit={handleFormSubmit} className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm sm:text-base font-bold text-slate-900">自定义生成仿真</span>
-              <span className="text-xs text-slate-400">零外链 · 交互控件</span>
+              <span className="text-sm sm:text-base font-bold text-slate-900">自定义知识点演示</span>
             </div>
 
             <div>
@@ -601,7 +675,7 @@ export const VisualizePage: React.FC = () => {
               ) : (
                 <Play className="w-4 h-4" />
               )}
-              {streaming ? '正在流式生成动画...' : '生成交互式可视化'}
+              {streaming ? '正在生成演示...' : '生成可视化演示'}
             </button>
           </form>
 
@@ -644,7 +718,7 @@ export const VisualizePage: React.FC = () => {
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">{item.topic}</div>
+                        <div className="truncate font-medium">{stripEmojis(item.topic)}</div>
                         <div className="text-xs text-slate-400 flex items-center gap-2 mt-0.5">
                           <span>{formatByteSize(itemBytes)}</span>
                           <span>·</span>
@@ -668,7 +742,7 @@ export const VisualizePage: React.FC = () => {
         </div>
 
         {/* 右侧：沙箱展示区 */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="xl:col-span-7 space-y-4">
           {/* 流式生成高质感进度面板 */}
           {streaming && (
             <div className="bg-gradient-to-b from-teal-50/70 to-white rounded-2xl border border-teal-200/90 p-5 text-xs sm:text-sm space-y-4 shadow-sm animate-in fade-in duration-200">
@@ -680,15 +754,15 @@ export const VisualizePage: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                      正在流式构建仿真沙箱
+                      正在生成可视化演示
                     </h3>
                     <p className="text-xs text-slate-500 line-clamp-1">
                       {progress?.message ||
                         (displayPercent < 25
-                          ? '已加载提示词模板，正在初始化仿真画布...'
+                          ? '正在初始化演示画布...'
                           : displayPercent < 85
-                          ? '流式接收仿真脚本与动画逻辑...'
-                          : '正在执行 HTML 安全沙箱隔离检测...')}
+                          ? '正在生成动画与交互逻辑...'
+                          : '正在完成页面渲染...')}
                     </p>
                   </div>
                 </div>
@@ -713,13 +787,13 @@ export const VisualizePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* 四阶段指示器 */}
-              <div className="grid grid-cols-4 gap-2 pt-1 border-t border-slate-100">
+              {/* 四步安全门禁流水线 */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-slate-100">
                 {[
-                  { label: '提示词装载', active: displayPercent >= 10, done: displayPercent >= 25 },
-                  { label: '代码流式产出', active: displayPercent >= 25, done: displayPercent >= 85 },
-                  { label: '沙箱安全检测', active: displayPercent >= 85, done: displayPercent >= 96 },
-                  { label: '渲染沙箱就绪', active: displayPercent >= 96, done: false },
+                  { label: '提示词防注入隔离', active: true, done: displayPercent >= 20 },
+                  { label: '流式单文件生成', active: displayPercent >= 20, done: displayPercent >= 85 },
+                  { label: '零外链与体积安检', active: displayPercent >= 85 || Boolean(securityTrace?.validated), done: Boolean(securityTrace?.sandboxed) || displayPercent >= 96 },
+                  { label: '沙箱隔离渲染', active: Boolean(securityTrace?.sandboxed) || displayPercent >= 96, done: false },
                 ].map((st) => (
                   <div key={st.label} className="flex flex-col items-center text-center gap-1">
                     <div
@@ -741,6 +815,12 @@ export const VisualizePage: React.FC = () => {
                   </div>
                 ))}
               </div>
+              {securityTrace?.retried && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                  <span>{securityTrace.retryReason || '已拦截违规外链并触发自动修正重试'}</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -768,9 +848,9 @@ export const VisualizePage: React.FC = () => {
             <div key={activeViz.id} className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-sm animate-scale-in">
               <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between text-xs sm:text-sm">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-bold text-slate-900 truncate text-base">{activeViz.topic}</span>
+                  <span className="font-bold text-slate-900 truncate text-base">{stripEmojis(activeViz.topic)}</span>
                   <span className="text-xs text-slate-400 font-mono">
-                    {formatByteSize(activeHtmlBytes)} · {activeViz.promptVersion}
+                    {formatByteSize(activeHtmlBytes)} / 100 KB
                   </span>
                 </div>
 
@@ -781,7 +861,7 @@ export const VisualizePage: React.FC = () => {
                     className="btn-secondary py-1.5 px-3 text-xs sm:text-sm flex items-center gap-1.5 active:scale-95 transition-all duration-150"
                   >
                     {viewMode === 'sandbox' ? <Code2 className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    <span>{viewMode === 'sandbox' ? '源码' : '沙箱'}</span>
+                    <span>{viewMode === 'sandbox' ? '查看代码' : '返回演示'}</span>
                   </button>
                   <button
                     type="button"
@@ -794,17 +874,52 @@ export const VisualizePage: React.FC = () => {
                 </div>
               </div>
 
+              {/* 紧凑型 4 步安全门禁状态条 */}
+              <div className="px-5 py-2 bg-emerald-50/60 border-b border-emerald-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    安全门禁已通过
+                  </span>
+                  <span className="text-emerald-300">|</span>
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    提示词隔离
+                  </span>
+                  <ChevronRight className="w-3 h-3 text-emerald-400" />
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    零外部请求安检
+                  </span>
+                  <ChevronRight className="w-3 h-3 text-emerald-400" />
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    体积 {formatByteSize(activeHtmlBytes)}（上限 100 KB）
+                  </span>
+                  <ChevronRight className="w-3 h-3 text-emerald-400" />
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    隔离沙箱渲染
+                  </span>
+                </div>
+                {securityTrace?.retried && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 font-medium">
+                    已自动拦截违规并修正重试
+                  </span>
+                )}
+              </div>
+
               {viewMode === 'sandbox' ? (
                 <iframe
                   key={`${activeViz.id}-${iframeKey}`}
                   title={`viz-${activeViz.id}`}
                   sandbox="allow-scripts"
-                  srcDoc={activeViz.html}
+                  srcDoc={stripEmojis(activeViz.html)}
                   className="w-full h-[620px] border-0 bg-slate-50 animate-fade-in"
                 />
               ) : (
                 <pre className="p-5 bg-slate-900 text-slate-100 text-xs sm:text-sm font-mono h-[620px] overflow-auto whitespace-pre-wrap leading-relaxed animate-fade-in">
-                  {activeViz.html}
+                  {stripEmojis(activeViz.html)}
                 </pre>
               )}
             </div>

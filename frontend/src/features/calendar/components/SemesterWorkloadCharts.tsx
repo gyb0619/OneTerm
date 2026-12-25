@@ -235,7 +235,7 @@ export const SemesterWorkloadCharts: React.FC<SemesterWorkloadChartsProps> = ({
   return (
     <section className="space-y-4">
       {/* 顶部醒目高亮摘要三卡片：最空的一天、最忙的一天、最忙的一周 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <button
           type="button"
           onClick={() => freestDay && onJumpToWeek(getMondayOfDate(freestDay.date))}
@@ -320,9 +320,6 @@ export const SemesterWorkloadCharts: React.FC<SemesterWorkloadChartsProps> = ({
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-bold text-slate-900">每周任务密度与分类</h3>
-              <p className="text-xs text-slate-500">
-                学期各周次考试、作业、课程、活动负荷堆叠与总分变化趋势
-              </p>
             </div>
           </div>
           {busiestWeek && (
@@ -339,9 +336,6 @@ export const SemesterWorkloadCharts: React.FC<SemesterWorkloadChartsProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-slate-900">学期每日负载热力分布</h3>
-            <p className="text-xs text-slate-500">
-              考试(5分) · 作业(3分) · 课程(2分) · 活动(1分)，点击任意日期跳转至对应周历
-            </p>
           </div>
 
           {/* 单色渐变色阶图例 */}
@@ -362,18 +356,20 @@ export const SemesterWorkloadCharts: React.FC<SemesterWorkloadChartsProps> = ({
           </div>
         </div>
 
-        {/* 按周分组展示 7 列网格 */}
-        <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-600 mb-1">
-          <span>周一</span>
-          <span>周二</span>
-          <span>周三</span>
-          <span>周四</span>
-          <span>周五</span>
-          <span>周六</span>
-          <span>周日</span>
-        </div>
+        {/* 按周分组展示 7 列网格（窄屏横向滑动保持单元格可读） */}
+        <div className="overflow-x-auto pb-1">
+          <div className="min-w-[640px] space-y-2">
+            <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-600 mb-1">
+              <span>周一</span>
+              <span>周二</span>
+              <span>周三</span>
+              <span>周四</span>
+              <span>周五</span>
+              <span>周六</span>
+              <span>周日</span>
+            </div>
 
-        <div className="grid grid-cols-7 gap-2">
+            <div className="grid grid-cols-7 gap-2">
           {dailyHeatmap.map((item) => {
             const style = getHeatmapColorStyle(item.score);
             const isFreest = freestDay?.date === item.date;
@@ -418,6 +414,8 @@ export const SemesterWorkloadCharts: React.FC<SemesterWorkloadChartsProps> = ({
               </button>
             );
           })}
+            </div>
+          </div>
         </div>
       </div>
     </section>

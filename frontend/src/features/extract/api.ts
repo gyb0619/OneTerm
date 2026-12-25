@@ -1,10 +1,11 @@
 import { httpClient } from '../../shared/api/httpClient';
-import type { EventDto, EventInputDto, EventType } from '../../shared/types/api';
+import type { EventDto, EventInputDto, EventType, TokenUsageDto } from '../../shared/types/api';
 
 export interface FileExtractResponse {
   fileName: string;
-  sourceType: 'txt' | 'xlsx' | 'image';
+  sourceType: 'txt' | 'xls' | 'xlsx' | 'image';
   extractedText: string;
+  usage?: TokenUsageDto | null;
 }
 
 export interface TimetableSlotDto {

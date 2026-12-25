@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -21,6 +20,9 @@ import {
 } from 'lucide-react';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { useAppStore } from '../../shared/store/useAppStore';
+import { useToastStore } from '../../shared/store/useToastStore';
+import { CustomSelect } from '../../shared/components/CustomSelect';
+import { Modal } from '../../shared/components/Modal';
 import type { LlmRole, UserProfileResponse } from '../../shared/types/api';
 
 interface AdminUserDto {
@@ -101,16 +103,15 @@ export const AdminPage: React.FC = () => {
 
   const showSuccess = (msg: string) => {
     setBannerError(null);
-    setBannerSuccess(msg);
+    setBannerSuccess(null);
+    useToastStore.getState().pushToast({ variant: 'success', message: msg });
   };
 
   const showError = (err: unknown, fallback: string) => {
     setBannerSuccess(null);
-    if (err instanceof ApiClientError) {
-      setBannerError(err.message);
-    } else {
-      setBannerError(fallback);
-    }
+    const msg = err instanceof ApiClientError ? err.message : fallback;
+    setBannerError(null);
+    useToastStore.getState().pushToast({ variant: 'error', message: msg });
   };
 
   const loadConfigs = useCallback(async () => {
@@ -360,7 +361,6 @@ export const AdminPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-sm font-bold text-slate-900">系统管理后台</h1>
-            <p className="text-[11px] text-slate-500">模型网关、评委/学生账号权限与 Token 审计</p>
           </div>
         </div>
 
@@ -449,9 +449,6 @@ export const AdminPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
               <h2 className="text-sm font-bold text-slate-900">大模型路由网关列表</h2>
-              <p className="text-[11px] text-slate-500">
-                支持系统环境变量模型覆盖与外部 API Key（AES-256-GCM 加密存储）
-              </p>
             </div>
 
             <div className="flex items-center gap-2">
@@ -477,7 +474,7 @@ export const AdminPage: React.FC = () => {
 
           {configs.length === 0 ? (
             <div className="text-center py-10 text-xs text-slate-400">
-              当前暂无外部模型配置，系统运行于免配置的 Mock 演示模式。
+              当前未配置外部模型接口，系统使用内置演示数据运行。
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -503,7 +500,7 @@ export const AdminPage: React.FC = () => {
                             <span className="font-semibold text-slate-900">{cfg.name}</span>
                             {isEnv && (
                               <span className="px-1.5 py-0.2 rounded text-[10px] bg-purple-50 text-purple-700 border border-purple-200">
-                                ENV 环境变量
+                                环境变量配置
                               </span>
                             )}
                           </div>
@@ -575,9 +572,6 @@ export const AdminPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
               <h2 className="text-sm font-bold text-slate-900">账号列表与每日 Token 额度</h2>
-              <p className="text-[11px] text-slate-500">
-                每日 0 点（Asia/Shanghai）自动重置额度，超限拦截
-              </p>
             </div>
 
             <div className="flex items-center gap-2">
@@ -715,27 +709,23 @@ export const AdminPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Token 用量审计明细</h2>
-              <p className="text-[11px] text-slate-500">
-                记录对话、抽取、问答、识图与向量化调用的真实 Token 消耗
-              </p>
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              <select
+              <CustomSelect
                 value={filterUserId}
-                onChange={(e) => {
-                  setFilterUserId(e.target.value);
-                  void loadLogs(e.target.value);
+                onChange={(val) => {
+                  setFilterUserId(val);
+                  void loadLogs(val);
                 }}
-                className="px-2.5 py-1 border border-slate-300 rounded-lg bg-white"
-              >
-                <option value="">全部账号</option>
-                {users.map((u) => (
-                  <option key={u.id} value={String(u.id)}>
-                    {u.username} (#{u.id})
-                  </option>
-                ))}
-              </select>
+                size="xs"
+                className="min-w-[140px]"
+                ariaLabel="按账号筛选审计日志"
+                options={[
+                  { value: '', label: '全部账号' },
+                  ...users.map((u) => ({ value: String(u.id), label: `${u.username} (#${u.id})` })),
+                ]}
+              />
               <button
                 type="button"
                 onClick={() => void loadLogs(filterUserId)}
@@ -747,7 +737,7 @@ export const AdminPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <div className="text-[11px] text-slate-500">调用总次数</div>
               <div className="text-base font-bold text-slate-900 font-mono mt-0.5">{logs.length}</div>
@@ -809,10 +799,12 @@ export const AdminPage: React.FC = () => {
       </div>
 
       {/* 弹窗：新增/编辑模型配置 */}
-      {isConfigModalOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-50 overflow-y-auto p-4 sm:p-6 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center animate-fade-in">
-            <div className="relative w-full max-w-lg my-auto bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh] animate-scale-in">
+      <Modal
+        isOpen={isConfigModalOpen}
+        onClose={() => setIsConfigModalOpen(false)}
+        maxWidthClass="max-w-lg"
+        ariaLabel="模型配置"
+      >
               {/* 固定头部 */}
               <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/90 shrink-0">
                 <h3 className="text-sm font-bold text-slate-900">
@@ -837,15 +829,18 @@ export const AdminPage: React.FC = () => {
                 <div className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
                   <div>
                     <label className="block text-slate-700 font-medium mb-1">模型角色</label>
-                    <select
+                    <CustomSelect
                       value={cfgRole}
-                      onChange={(e) => setCfgRole(e.target.value as LlmRole)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    >
-                      <option value="chat">chat — 对话 / 事件抽取 / 可视化</option>
-                      <option value="vision">vision — 课表与通知图片 OCR</option>
-                      <option value="embedding">embedding — 原文切片向量化</option>
-                    </select>
+                      onChange={(val) => setCfgRole(val as LlmRole)}
+                      size="sm"
+                      className="w-full"
+                      ariaLabel="选择模型角色"
+                      options={[
+                        { value: 'chat', label: 'chat', description: '对话 / 事件抽取 / 可视化' },
+                        { value: 'vision', label: 'vision', description: '课表与通知图片 OCR' },
+                        { value: 'embedding', label: 'embedding', description: '原文切片向量化' },
+                      ]}
+                    />
                   </div>
 
                   <div>
@@ -932,16 +927,15 @@ export const AdminPage: React.FC = () => {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>,
-          document.body
-        )}
+      </Modal>
 
       {/* 弹窗：创建新账号 */}
-      {isUserModalOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-50 overflow-y-auto p-4 sm:p-6 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center animate-fade-in">
-            <div className="relative w-full max-w-sm my-auto bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh] animate-scale-in">
+      <Modal
+        isOpen={isUserModalOpen}
+        onClose={() => setIsUserModalOpen(false)}
+        maxWidthClass="max-w-sm"
+        ariaLabel="创建新账号"
+      >
               {/* 固定头部 */}
               <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/90 shrink-0">
                 <h3 className="text-sm font-bold text-slate-900">创建新账号</h3>
@@ -965,7 +959,7 @@ export const AdminPage: React.FC = () => {
                       required
                       value={newUsername}
                       onChange={(e) => setNewUsername(e.target.value)}
-                      placeholder="例如：judge_02"
+                      placeholder="例如：student_01"
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-teal-500"
                     />
                   </div>
@@ -985,14 +979,17 @@ export const AdminPage: React.FC = () => {
 
                   <div>
                     <label className="block text-slate-700 font-medium mb-1">角色</label>
-                    <select
+                    <CustomSelect
                       value={newRole}
-                      onChange={(e) => setNewRole(e.target.value as 'USER' | 'ADMIN')}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    >
-                      <option value="USER">USER — 学生 / 评委</option>
-                      <option value="ADMIN">ADMIN — 系统管理员</option>
-                    </select>
+                      onChange={(val) => setNewRole(val as 'USER' | 'ADMIN')}
+                      size="sm"
+                      className="w-full"
+                      ariaLabel="选择账号角色"
+                      options={[
+                        { value: 'USER', label: 'USER', description: '普通用户' },
+                        { value: 'ADMIN', label: 'ADMIN', description: '系统管理员' },
+                      ]}
+                    />
                   </div>
 
                   <div>
@@ -1025,16 +1022,18 @@ export const AdminPage: React.FC = () => {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>,
-          document.body
-        )}
+      </Modal>
 
       {/* 弹窗：调整每日额度 */}
-      {editingQuotaUser &&
-        createPortal(
-          <div className="fixed inset-0 z-50 overflow-y-auto p-4 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center animate-fade-in">
-            <div className="relative w-full max-w-sm my-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-5 space-y-4 text-xs animate-scale-in">
+      <Modal
+        isOpen={Boolean(editingQuotaUser)}
+        onClose={() => setEditingQuotaUser(null)}
+        maxWidthClass="max-w-sm"
+        panelClassName="p-5 space-y-4 text-xs"
+        ariaLabel="调整每日 Token 额度"
+      >
+        {editingQuotaUser && (
+          <>
               <h3 className="text-sm font-bold text-slate-900">
                 调整 {editingQuotaUser.username} 的每日 Token 额度
               </h3>
@@ -1067,16 +1066,20 @@ export const AdminPage: React.FC = () => {
                   保存额度
                 </button>
               </div>
-            </div>
-          </div>,
-          document.body
+          </>
         )}
+      </Modal>
 
       {/* 弹窗：重置密码 */}
-      {resetTargetUser &&
-        createPortal(
-          <div className="fixed inset-0 z-50 overflow-y-auto p-4 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center animate-fade-in">
-            <div className="relative w-full max-w-sm my-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-5 space-y-4 text-xs animate-scale-in">
+      <Modal
+        isOpen={Boolean(resetTargetUser)}
+        onClose={() => setResetTargetUser(null)}
+        maxWidthClass="max-w-sm"
+        panelClassName="p-5 space-y-4 text-xs"
+        ariaLabel="重置密码"
+      >
+        {resetTargetUser && (
+          <>
               <h3 className="text-sm font-bold text-slate-900">
                 重置 {resetTargetUser.username} 的密码并解除锁定
               </h3>
@@ -1110,10 +1113,9 @@ export const AdminPage: React.FC = () => {
                   确认重置
                 </button>
               </div>
-            </div>
-          </div>,
-          document.body
+          </>
         )}
+      </Modal>
     </div>
   );
 };

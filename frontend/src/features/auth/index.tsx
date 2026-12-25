@@ -16,11 +16,14 @@ import {
 } from 'lucide-react';
 import { ApiClientError, httpClient } from '../../shared/api/httpClient';
 import { useAppStore } from '../../shared/store/useAppStore';
+import { useToastStore } from '../../shared/store/useToastStore';
+import { CustomSelect } from '../../shared/components/CustomSelect';
 import type { AvailableModelDto, UserProfileResponse } from '../../shared/types/api';
 
 export const AuthPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser, setCurrentUser } = useAppStore();
+  const pushToast = useToastStore((s) => s.pushToast);
 
   const [username, setUsername] = useState('示例信息');
   const [password, setPassword] = useState('Demo@123456');
@@ -100,7 +103,8 @@ export const AuthPage: React.FC = () => {
       // ignore
     }
     setCurrentUser(null);
-    setSuccessMsg('已安全退出登录');
+    setSuccessMsg(null);
+    pushToast({ variant: 'info', message: '已安全退出登录' });
   };
 
   const handleSelectModel = async (modelId: number) => {
@@ -109,7 +113,7 @@ export const AuthPage: React.FC = () => {
       await httpClient.put('/api/auth/preferred-model', { modelId });
       const profile = await httpClient.get<UserProfileResponse>('/api/auth/me');
       setCurrentUser(profile);
-      setSuccessMsg('偏好对话模型已更新');
+      pushToast({ variant: 'success', message: '偏好对话模型已更新' });
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMsg(err.message);
@@ -132,9 +136,6 @@ export const AuthPage: React.FC = () => {
             <GraduationCap className="w-6 h-6" />
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">一学期 OneTerm</h1>
-          <p className="text-xs text-slate-500">
-            智慧教务规划工作台 · 一学期，一张图
-          </p>
         </div>
 
         {/* 错误提示 */}
@@ -268,24 +269,23 @@ export const AuthPage: React.FC = () => {
             {models.length > 0 && (
               <div>
                 <label className="block text-[11px] text-slate-500 mb-1">切换偏好模型</label>
-                <select
+                <CustomSelect
                   value={currentUser.preferredModelId ?? ''}
                   disabled={switchingModel}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (!isNaN(val) && val !== 0) {
-                      handleSelectModel(val);
+                  size="sm"
+                  className="w-full"
+                  ariaLabel="切换偏好模型"
+                  onChange={(val) => {
+                    const num = Number(val);
+                    if (!isNaN(num) && num !== 0) {
+                      void handleSelectModel(num);
                     }
                   }}
-                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="">默认模型 ({models[0]?.name})</option>
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: `默认模型 (${models[0]?.name})` },
+                    ...models.map((m) => ({ value: m.id, label: m.name, description: m.model })),
+                  ]}
+                />
               </div>
             )}
 
@@ -311,10 +311,6 @@ export const AuthPage: React.FC = () => {
             </div>
           </div>
         )}
-
-        <div className="pt-2 text-center text-[11px] text-slate-400">
-          时区：Asia/Shanghai · 安全沙箱隔离
-        </div>
       </div>
     </div>
   );

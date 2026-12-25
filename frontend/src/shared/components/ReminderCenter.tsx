@@ -22,10 +22,9 @@ import {
 } from '../../features/calendar/api';
 import type { ReminderItemDto, RemindersSummaryResponse } from '../types/api';
 import { useAppStore } from '../store/useAppStore';
+import { CustomSelect } from './CustomSelect';
 
 const NOTIFIED_KEY = 'oneterm.notifiedReminders';
-/** 演示数据所处的日期：用于在"今天"没有任何提醒时，让评审也能看到完整效果。 */
-const DEMO_REFERENCE_DATE = '2026-11-11';
 
 function loadNotified(): Set<string> {
   try {
@@ -41,12 +40,12 @@ function saveNotified(ids: Set<string>): void {
 }
 
 function strategyLabel(item: ReminderItemDto, prefs: ReminderPrefs): string {
-  const fmt = (m: number) => (m % 1440 === 0 ? `${m / 1440}天` : m % 60 === 0 ? `${m / 60}h` : `${m}m`);
-  if (item.type === 'upcoming_exam') return `🔔 提前${fmt(prefs.examLeadMinutes)}+2h`;
-  if (item.type === 'upcoming_deadline') return `🔔 提前${fmt(prefs.deadlineLeadMinutes)}+3h`;
-  if (item.type === 'conflict') return '⚠️ 时间重叠';
-  if (item.type === 'today_review') return '🔔 提前15m';
-  return `🔔 提前${fmt(prefs.classLeadMinutes)}`;
+  const fmt = (m: number) => (m % 1440 === 0 ? `${m / 1440}天` : m % 60 === 0 ? `${m / 60}小时` : `${m}分钟`);
+  if (item.type === 'upcoming_exam') return `提前${fmt(prefs.examLeadMinutes)}及2小时`;
+  if (item.type === 'upcoming_deadline') return `提前${fmt(prefs.deadlineLeadMinutes)}及3小时`;
+  if (item.type === 'conflict') return '时间冲突';
+  if (item.type === 'today_review') return '提前15分钟';
+  return `提前${fmt(prefs.classLeadMinutes)}`;
 }
 
 const EXAM_LEADS = [
@@ -71,7 +70,8 @@ export const ReminderCenter: React.FC = () => {
   const [data, setData] = useState<RemindersSummaryResponse | null>(null);
   const [activeTab, setActiveTab] = useState<'all' | 'urgent' | 'today' | 'review'>('all');
   const [showPrefs, setShowPrefs] = useState(false);
-  const [demoRef, setDemoRef] = useState<string | null>(null);
+  const [useSmartFallback, setUseSmartFallback] = useState(false);
+  const [previewRefDate, setPreviewRefDate] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<ReminderPrefs>(() => loadReminderPrefs());
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(
     typeof Notification !== 'undefined' ? Notification.permission : 'default'
@@ -93,7 +93,7 @@ export const ReminderCenter: React.FC = () => {
       if (notified.has(key)) continue;
       notified.add(key);
       changed = true;
-      const n = new Notification(`🚨 ${item.title}`, {
+      const n = new Notification(`[紧急提醒] ${item.title}`, {
         body: `${item.subtitle}\n${item.timeDisplay}`,
         tag: key,
       });
@@ -109,16 +109,20 @@ export const ReminderCenter: React.FC = () => {
   const loadReminders = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await calendarApi.getReminders(demoRef ?? undefined);
+      const res = await calendarApi.getReminders(undefined, useSmartFallback);
       setData(res);
-      // 演示日期模式下不弹桌面通知，避免打扰
-      if (!demoRef) notifyNewCritical(res);
+      if (useSmartFallback) {
+        setPreviewRefDate(res.referenceDate);
+      } else {
+        setPreviewRefDate(null);
+        notifyNewCritical(res);
+      }
     } catch {
       // 静默失败，保持可用
     } finally {
       setLoading(false);
     }
-  }, [notifyNewCritical, demoRef]);
+  }, [notifyNewCritical, useSmartFallback]);
 
   useEffect(() => {
     void loadReminders();
@@ -132,7 +136,9 @@ export const ReminderCenter: React.FC = () => {
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      if (target?.closest('[data-custom-select-menu="true"]')) return;
+      if (containerRef.current && !containerRef.current.contains(target as Node)) {
         setIsOpen(false);
       }
     };
@@ -149,7 +155,7 @@ export const ReminderCenter: React.FC = () => {
       const perm = await Notification.requestPermission();
       setNotificationPermission(perm);
       if (perm === 'granted') {
-        new Notification('🔔 OneTerm 智能提醒中心已开启', {
+        new Notification('日程提醒已开启', {
           body: '页面打开期间，临期考试、作业截止与日程冲突会以桌面通知提醒你。',
           icon: '/favicon.ico',
         });
@@ -170,9 +176,10 @@ export const ReminderCenter: React.FC = () => {
     setDesktopTestSent(true);
     // 使用真实的最紧急一项；暂无提醒时给出说明性文案
     const top = urgentItemsAll.find((i) => i.urgencyLevel === 'critical') ?? urgentItemsAll[0];
-    const notif = new Notification(top ? `🚨 ${top.title}` : '🔔 测试提醒', {
+    const notif = new Notification(top ? `[日程提醒] ${top.title}` : '桌面通知测试', {
       body: top ? `${top.subtitle}\n${top.timeDisplay}` : '当前没有待处理提醒，桌面通知工作正常。',
-      tag: 'oneterm-test',
+      // 每次手动测试附加时间戳，确保系统级桌面通知能重复弹出
+      tag: `oneterm-test-${Date.now()}`,
     });
     notif.onclick = () => {
       window.focus();
@@ -255,8 +262,8 @@ export const ReminderCenter: React.FC = () => {
         className={`relative p-2 rounded-xl transition-all duration-200 active:scale-95 ${
           isOpen ? 'bg-teal-50 text-teal-700 ring-2 ring-teal-500/30' : 'text-slate-500 hover:text-teal-700 hover:bg-slate-100'
         }`}
-        title={`智能提醒中心 (${totalCount} 项)`}
-        aria-label="智能提醒中心"
+        title={`日程提醒 (${totalCount} 项)`}
+        aria-label="日程提醒"
       >
         {urgentCount > 0 ? <BellRing className="w-4 h-4 text-rose-600 animate-pulse" /> : <Bell className="w-4 h-4" />}
         {totalCount > 0 && (
@@ -279,12 +286,11 @@ export const ReminderCenter: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <h3 className="font-bold text-sm text-slate-900">智能教务提醒中心</h3>
+                  <h3 className="font-bold text-sm text-slate-900">日程提醒</h3>
                   {urgentCount > 0 && (
                     <span className="px-1.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">{urgentCount} 紧急</span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500">{data?.referenceDate ? `今日 ${data.referenceDate}` : '多级提醒覆盖'}</p>
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -316,10 +322,10 @@ export const ReminderCenter: React.FC = () => {
             </div>
           </div>
 
-          {demoRef && (
+          {useSmartFallback && previewRefDate && (
             <div className="px-3.5 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 flex items-center justify-between">
-              <span>示例日期模式：按 {demoRef} 计算提醒（演示数据）</span>
-              <button type="button" onClick={() => setDemoRef(null)} className="font-medium hover:underline">
+              <span>当前按 {previewRefDate} 预览日程提醒</span>
+              <button type="button" onClick={() => setUseSmartFallback(false)} className="font-medium hover:underline">
                 回到今天
               </button>
             </div>
@@ -327,45 +333,39 @@ export const ReminderCenter: React.FC = () => {
 
           {showPrefs && (
             <div className="px-3.5 py-2.5 bg-teal-50/40 border-b border-slate-100 text-xs space-y-2">
-              <p className="text-[11px] text-slate-500">
-                自定义「首次提醒」提前量，导出 .ics 到手机日历时生效（考前 2 小时、截止前 3 小时的兜底提醒保持不变）。
-              </p>
-              <label className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-700">考试提前</span>
-                <select
+                <CustomSelect
                   value={prefs.examLeadMinutes}
-                  onChange={(e) => updatePrefs({ examLeadMinutes: Number(e.target.value) })}
-                  className="border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                >
-                  {EXAM_LEADS.map((o) => (
-                    <option key={o.v} value={o.v}>{o.l}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center justify-between gap-2">
+                  onChange={(val) => updatePrefs({ examLeadMinutes: Number(val) })}
+                  size="xs"
+                  className="w-28"
+                  ariaLabel="考试提前量"
+                  options={EXAM_LEADS.map((o) => ({ value: o.v, label: o.l }))}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-700">作业截止提前</span>
-                <select
+                <CustomSelect
                   value={prefs.deadlineLeadMinutes}
-                  onChange={(e) => updatePrefs({ deadlineLeadMinutes: Number(e.target.value) })}
-                  className="border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                >
-                  {EXAM_LEADS.map((o) => (
-                    <option key={o.v} value={o.v}>{o.l}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex items-center justify-between gap-2">
+                  onChange={(val) => updatePrefs({ deadlineLeadMinutes: Number(val) })}
+                  size="xs"
+                  className="w-28"
+                  ariaLabel="作业截止提前量"
+                  options={EXAM_LEADS.map((o) => ({ value: o.v, label: o.l }))}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-700">上课提前</span>
-                <select
+                <CustomSelect
                   value={prefs.classLeadMinutes}
-                  onChange={(e) => updatePrefs({ classLeadMinutes: Number(e.target.value) })}
-                  className="border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                >
-                  {CLASS_LEADS.map((o) => (
-                    <option key={o.v} value={o.v}>{o.l}</option>
-                  ))}
-                </select>
-              </label>
+                  onChange={(val) => updatePrefs({ classLeadMinutes: Number(val) })}
+                  size="xs"
+                  className="w-28"
+                  ariaLabel="上课提前量"
+                  options={CLASS_LEADS.map((o) => ({ value: o.v, label: o.l }))}
+                />
+              </div>
             </div>
           )}
 
@@ -410,14 +410,14 @@ export const ReminderCenter: React.FC = () => {
             {displayedItems.length === 0 ? (
               <div className="py-8 text-center text-slate-400 text-xs flex flex-col items-center gap-1.5">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400/80" />
-                <span>暂无待处理提醒，安排井井有条！</span>
-                {!demoRef && (
+                <span>当前暂无待处理提醒</span>
+                {!useSmartFallback && (
                   <button
                     type="button"
-                    onClick={() => setDemoRef(DEMO_REFERENCE_DATE)}
+                    onClick={() => setUseSmartFallback(true)}
                     className="mt-1 px-2 py-1 rounded-md bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100"
                   >
-                    以示例日期 {DEMO_REFERENCE_DATE} 查看提醒效果
+                    预览最近有日程的提醒
                   </button>
                 )}
               </div>
@@ -448,7 +448,7 @@ export const ReminderCenter: React.FC = () => {
                   </div>
                   <div className="mt-1 text-xs text-slate-600 flex items-center gap-2">
                     <span className="font-medium text-slate-800">{item.subtitle}</span>
-                    {item.location && <span className="text-[11px] text-slate-500 truncate">📍 {item.location}</span>}
+                    {item.location && <span className="text-[11px] text-slate-500 truncate">地点：{item.location}</span>}
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span className="flex items-center gap-1 font-mono">
@@ -491,7 +491,7 @@ export const ReminderCenter: React.FC = () => {
                 恢复已忽略/稍后的 {hiddenCount} 项
               </button>
             ) : (
-              <span className="truncate">📱 导出 .ics 可将闹钟同步至手机日历</span>
+              <span className="truncate">导出日历文件可同步至手机日历</span>
             )}
             <button
               type="button"

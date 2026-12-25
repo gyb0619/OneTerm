@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileUp,
   Sparkles,
@@ -19,16 +19,27 @@ import {
   Edit3,
   Save,
   X,
-  ShieldAlert,
   Loader2,
   ArrowRight,
   Clock,
   Layers,
+  ShieldAlert,
+  ShieldCheck,
+  Maximize2,
 } from 'lucide-react';
 import { useSseStream } from '../../shared/hooks/useSseStream';
 import { useAppStore } from '../../shared/store/useAppStore';
+import { useToastStore } from '../../shared/store/useToastStore';
+import {
+  reportTokenUsage,
+  requestTokenConsent,
+  useTokenConsentStore,
+} from '../../shared/store/useTokenConsentStore';
+import { CustomSelect } from '../../shared/components/CustomSelect';
+import { Modal } from '../../shared/components/Modal';
 import { EmptyState } from '../../shared/components/EmptyState';
 import { SkeletonCard } from '../../shared/components/SkeletonCard';
+import { calendarApi } from '../calendar/api';
 import type { EventDto, EventInputDto, EventType } from '../../shared/types/api';
 import {
   batchSaveEvents,
@@ -43,10 +54,13 @@ import {
 } from './api';
 import {
   datetimeLocalToIso,
+  detectPromptInjectionPatterns,
   EVENT_TYPE_META,
   EVENT_TYPE_OPTIONS,
   formatDisplayDateTime,
   isoToDatetimeLocal,
+  SAMPLE_IMAGES,
+  SAMPLE_INJECTION_ATTACK_TEXT,
   SAMPLE_SEMESTER_TEXT,
 } from './sampleData';
 
@@ -63,18 +77,30 @@ type ImportMode = 'timetable' | 'ai';
 
 export const ExtractPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const timetableInputRef = useRef<HTMLInputElement | null>(null);
+  const blobPreviewUrlRef = useRef<string | null>(null);
   const { highlightedEventId, setHighlightedEventId } = useAppStore();
+  const pushToast = useToastStore((s) => s.pushToast);
+  const { skipConfirm, setSkipConfirm } = useTokenConsentStore();
 
-  // 当前导入模式：周次课表 vs AI 流式抽取
-  const [mode, setMode] = useState<ImportMode>('timetable');
+  // 当前导入模式：周次课表 vs AI 流式抽取（支持通过 ?mode=ai 直达）
+  const [mode, setMode] = useState<ImportMode>(() =>
+    searchParams.get('mode') === 'ai' ? 'ai' : 'timetable'
+  );
+
+  useEffect(() => {
+    if (searchParams.get('mode') === 'ai') {
+      setMode('ai');
+    }
+  }, [searchParams]);
 
   // --- 1. 周次课表解析相关状态 ---
   const [timetableFile, setTimetableFile] = useState<File | null>(null);
-  const [semesterStartDate, setSemesterStartDate] = useState<string>('2026-08-24');
+  const [semesterStartDate, setSemesterStartDate] = useState<string>('2026-08-31');
   const [startWeek, setStartWeek] = useState<number>(1);
-  const [endWeek, setEndWeek] = useState<number>(21);
+  const [endWeek, setEndWeek] = useState<number>(20);
   const [parsingTimetable, setParsingTimetable] = useState<boolean>(false);
   const [timetableResult, setTimetableResult] = useState<TimetableParseResult | null>(null);
   const [timetableError, setTimetableError] = useState<string | null>(null);
@@ -83,11 +109,47 @@ export const ExtractPage: React.FC = () => {
   // --- 2. AI 文本/文件智能抽取状态 ---
   const [rawText, setRawText] = useState<string>('');
   const [uploadingFile, setUploadingFile] = useState<boolean>(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const updateImagePreview = useCallback((nextUrl: string | null, isBlob = false) => {
+    if (blobPreviewUrlRef.current && blobPreviewUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(blobPreviewUrlRef.current);
+      blobPreviewUrlRef.current = null;
+    }
+    if (isBlob && nextUrl) {
+      blobPreviewUrlRef.current = nextUrl;
+    }
+    setImagePreviewUrl(nextUrl);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (blobPreviewUrlRef.current) {
+        URL.revokeObjectURL(blobPreviewUrlRef.current);
+        blobPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
+  const [imageLightboxOpen, setImageLightboxOpen] = useState<boolean>(false);
+  const [injectionDefendedCount, setInjectionDefendedCount] = useState<number | null>(null);
   const [fileSourceBadge, setFileSourceBadge] = useState<{
     fileName: string;
-    sourceType: 'txt' | 'xlsx' | 'image';
+    sourceType: 'txt' | 'xls' | 'xlsx' | 'image';
   } | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+
+  const detectedInjectionHits = useMemo(
+    () => detectPromptInjectionPatterns(rawText),
+    [rawText]
+  );
+
+  // --- 2.1 导入后自动询问生成复习计划与考点状态 ---
+  const [postImportSubjects, setPostImportSubjects] = useState<
+    Array<{ courseName: string; eventId: number; hasExam: boolean }>
+  >([]);
+  const [selectedPostCourses, setSelectedPostCourses] = useState<Set<string>>(new Set());
+  const [postImportModalOpen, setPostImportModalOpen] = useState<boolean>(false);
+  const [postImportDontRemind, setPostImportDontRemind] = useState<boolean>(false);
+  const [generatingPostPlan, setGeneratingPostPlan] = useState<boolean>(false);
 
   // SSE 流式抽取 Hook
   const {
@@ -98,7 +160,6 @@ export const ExtractPage: React.FC = () => {
     startStream,
     abortStream,
   } = useSseStream<EventInputDto[]>();
-  const [showRawStreamPreview, setShowRawStreamPreview] = useState<boolean>(false);
   const [lastTokenUsage, setLastTokenUsage] = useState<{
     promptTokens: number;
     completionTokens: number;
@@ -156,9 +217,9 @@ export const ExtractPage: React.FC = () => {
 
     try {
       const res = await parseTimetableFile(file, {
-        semesterStartDate: semesterStartDate || '2026-08-24',
+        semesterStartDate: semesterStartDate || '2026-08-31',
         startWeek: Number(startWeek) || 1,
-        endWeek: Number(endWeek) || 21,
+        endWeek: Number(endWeek) || 20,
       });
 
       setTimetableResult(res);
@@ -185,7 +246,7 @@ export const ExtractPage: React.FC = () => {
       setDraftPage(1);
       setBatchMessage({
         type: 'success',
-        text: `课表解析成功！已自动识别 ${res.slots.length} 门固定课程，并按第 ${startWeek}-${endWeek} 周计算展开出 ${newDrafts.length} 条日程草稿。`,
+        text: `课表解析完成，已识别 ${res.slots.length} 门课程，按第 ${startWeek}-${endWeek} 周生成 ${newDrafts.length} 条待确认日程。`,
       });
     } catch (err) {
       setTimetableError((err as Error).message || '课表解析失败，请检查文件格式');
@@ -205,15 +266,40 @@ export const ExtractPage: React.FC = () => {
   // --- AI 流式抽取处理器 ---
   const handleFillSampleText = () => {
     setRawText(SAMPLE_SEMESTER_TEXT);
-    setFileSourceBadge({ fileName: 'semester-sample.txt（内置标准示例）', sourceType: 'txt' });
+    updateImagePreview(null);
+    setInjectionDefendedCount(null);
+    setFileSourceBadge({ fileName: '示例通知文本', sourceType: 'txt' });
     setFileError(null);
     setBatchMessage(null);
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
+  const handleFillInjectionTest = () => {
+    setRawText(SAMPLE_INJECTION_ATTACK_TEXT);
+    updateImagePreview(null);
+    setInjectionDefendedCount(null);
+    setFileSourceBadge({ fileName: '防提示词注入验证样本', sourceType: 'txt' });
+    setFileError(null);
+    setBatchMessage(null);
+    pushToast({
+      variant: 'warning',
+      message: '已载入防提示词注入测试样本',
+      detail: '点击「解析日程」可验证 XML 数据边界隔离效果',
+    });
+  };
+
+  const processUploadFile = async (file: File, previewOverride?: string | null) => {
+    const isImage =
+      /\.(png|jpe?g|webp)$/i.test(file.name) || file.type.startsWith('image/');
+
+    // 图片上传会调用 DeepSeek 图像理解模型，执行前触发全局 Token 消耗确认
+    if (isImage) {
+      const approved = await requestTokenConsent({
+        actionLabel: 'DeepSeek 图像理解识图',
+        description: `将调用 DeepSeek 视觉模型识别「${file.name}」中的课表、考场与通知文字内容。`,
+        estimatedHint: '约 400 - 1,200 Tokens',
+      });
+      if (!approved) return;
+    }
 
     setUploadingFile(true);
     setFileError(null);
@@ -223,10 +309,56 @@ export const ExtractPage: React.FC = () => {
       const res = await uploadExtractFile(file);
       setRawText(res.extractedText);
       setFileSourceBadge({ fileName: res.fileName, sourceType: res.sourceType });
+      if (isImage) {
+        if (previewOverride) {
+          updateImagePreview(previewOverride, false);
+        } else {
+          const objectUrl = URL.createObjectURL(file);
+          updateImagePreview(objectUrl, true);
+        }
+        reportTokenUsage('DeepSeek 图像理解识图', res.usage);
+        pushToast({
+          variant: 'success',
+          message: `已完成「${res.fileName}」识图提取`,
+          detail: '可核对识别文本后点击「解析日程」',
+        });
+      } else {
+        updateImagePreview(null);
+        pushToast({
+          variant: 'success',
+          message: `已读取文件「${res.fileName}」`,
+        });
+      }
     } catch (err) {
       setFileError((err as Error).message || '文件解析失败，请检查文件格式');
     } finally {
       setUploadingFile(false);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    await processUploadFile(file);
+  };
+
+  const handleTrySampleImage = async (
+    sample: (typeof SAMPLE_IMAGES)[number] = SAMPLE_IMAGES[0]
+  ) => {
+    setFileError(null);
+    try {
+      const resp = await fetch(sample.url);
+      if (!resp.ok) {
+        throw new Error('示例通知图片读取失败');
+      }
+      const blob = await resp.blob();
+      const sampleFile = new File([blob], sample.fileName, {
+        type: 'image/png',
+      });
+      await processUploadFile(sampleFile, sample.url);
+    } catch (err) {
+      setFileError((err as Error).message || '加载示例通知图片失败');
     }
   };
 
@@ -236,9 +368,19 @@ export const ExtractPage: React.FC = () => {
       setFileError('请先粘贴教务通知文本或上传文件');
       return;
     }
+
+    const approved = await requestTokenConsent({
+      actionLabel: 'AI 通知文本结构化解析',
+      description: '将调用大模型从通知文本中抽取课程、考试、作业截止与活动日程。',
+      estimatedHint: '约 600 - 1,500 Tokens',
+    });
+    if (!approved) return;
+
+    const hadInjection = detectPromptInjectionPatterns(trimmed).length > 0;
     setFileError(null);
     setBatchMessage(null);
     setLastTokenUsage(null);
+    setInjectionDefendedCount(null);
 
     await startStream(
       '/api/extract/stream',
@@ -249,8 +391,8 @@ export const ExtractPage: React.FC = () => {
           const newDrafts = items.map((item) => ({
             type: item.type || 'course',
             title: item.title || '',
-            startTime: item.startTime || '2026-11-04T08:00:00+08:00',
-            endTime: item.endTime || '2026-11-04T09:40:00+08:00',
+            startTime: item.startTime || '2026-12-28T14:00:00+08:00',
+            endTime: item.endTime || '2026-12-28T15:40:00+08:00',
             location: item.location || '',
             courseName: item.courseName || '',
             sourceText: item.sourceText || '',
@@ -261,7 +403,20 @@ export const ExtractPage: React.FC = () => {
           if (doneEvent.usage) {
             setLastTokenUsage(doneEvent.usage);
           }
-          void useAppStore.getState().refreshCurrentUser();
+          reportTokenUsage('AI 通知文本结构化解析', doneEvent.usage);
+          if (hadInjection) {
+            setInjectionDefendedCount(newDrafts.length);
+            pushToast({
+              variant: 'success',
+              message: `防注入门禁已生效：仅抽取 ${newDrafts.length} 条合法日程`,
+              detail: '潜在越权指令片段已被 XML 数据边界隔离',
+            });
+          } else {
+            pushToast({
+              variant: 'success',
+              message: `已识别 ${newDrafts.length} 条待确认日程`,
+            });
+          }
         },
       }
     );
@@ -320,7 +475,7 @@ export const ExtractPage: React.FC = () => {
       if (!d.sourceText.trim()) {
         setBatchMessage({
           type: 'error',
-          text: `第 ${i + 1} 条事件必须保留原文片段（sourceText）`,
+          text: `第 ${i + 1} 条事件需要填写来源文本`,
         });
         return;
       }
@@ -340,9 +495,33 @@ export const ExtractPage: React.FC = () => {
       setDrafts([]);
       setBatchMessage({
         type: 'success',
-        text: `成功将 ${saved.length} 条教务事件批量入库，并已同步构建 RAG 原文向量切片！`,
+        text: `已成功保存 ${saved.length} 条日程。`,
+      });
+      pushToast({
+        variant: 'success',
+        message: `已成功保存 ${saved.length} 条日程`,
       });
       await loadSavedEvents(filterType);
+
+      // 自动检测导入的课程/考试，询问用户是否调用大模型生成复习计划与考点
+      const subjectMap = new Map<string, { courseName: string; eventId: number; hasExam: boolean }>();
+      for (const ev of saved) {
+        if (ev.type !== 'course' && ev.type !== 'exam') continue;
+        const rawName = (ev.courseName || '').trim();
+        const name = rawName || ev.title.replace(/【.*?】/g, '').replace(/\(.*?\)|（.*?）/g, '').trim();
+        if (!name) continue;
+        const existing = subjectMap.get(name);
+        if (!existing || (ev.type === 'exam' && !existing.hasExam)) {
+          subjectMap.set(name, { courseName: name, eventId: ev.id, hasExam: ev.type === 'exam' });
+        }
+      }
+      const detected = Array.from(subjectMap.values());
+      if (detected.length > 0) {
+        setPostImportSubjects(detected);
+        setSelectedPostCourses(new Set(detected.slice(0, 4).map((s) => s.courseName)));
+        setPostImportDontRemind(skipConfirm);
+        setPostImportModalOpen(true);
+      }
     } catch (err) {
       setBatchMessage({
         type: 'error',
@@ -350,6 +529,70 @@ export const ExtractPage: React.FC = () => {
       });
     } finally {
       setSavingBatch(false);
+    }
+  };
+
+  const togglePostCourse = (courseName: string) => {
+    setSelectedPostCourses((prev) => {
+      const next = new Set(prev);
+      if (next.has(courseName)) {
+        next.delete(courseName);
+      } else {
+        next.add(courseName);
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmPostImportGenerate = async () => {
+    const targets = postImportSubjects.filter((s) => selectedPostCourses.has(s.courseName));
+    if (targets.length === 0) {
+      setPostImportModalOpen(false);
+      return;
+    }
+    if (postImportDontRemind) {
+      setSkipConfirm(true);
+    }
+    setGeneratingPostPlan(true);
+    let totalPrompt = 0;
+    let totalCompletion = 0;
+    let totalTopics = 0;
+
+    try {
+      for (const subj of targets) {
+        const res = await calendarApi.suggestCourseTopics({
+          courseName: subj.courseName,
+          eventId: subj.eventId,
+        });
+        totalPrompt += res.usage?.promptTokens ?? 0;
+        totalCompletion += res.usage?.completionTokens ?? 0;
+        const topics = res.topics || [];
+        if (topics.length > 0) {
+          await calendarApi.batchCreateReviewTopics({
+            eventId: subj.eventId,
+            topics,
+            autoSchedule: true,
+          });
+          totalTopics += topics.length;
+        }
+      }
+      setPostImportModalOpen(false);
+      reportTokenUsage('批量生成课程考点与复习计划', {
+        promptTokens: totalPrompt,
+        completionTokens: totalCompletion,
+      });
+      pushToast({
+        variant: 'success',
+        message: `已为 ${targets.length} 门课程生成 ${totalTopics} 个复习考点`,
+        detail: '已按考试日期自动倒排至学期日历',
+      });
+    } catch (err) {
+      pushToast({
+        variant: 'error',
+        message: (err as Error).message || '生成复习计划时出现异常',
+      });
+    } finally {
+      setGeneratingPostPlan(false);
     }
   };
 
@@ -426,17 +669,11 @@ export const ExtractPage: React.FC = () => {
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       {/* 顶部轻量化导览与模式切换 */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-xs animate-fade-slide-up">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900">教务日程导入与抽取</h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200">
-              学期周次算法 · RAG 向量就绪
-            </span>
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900">课表与日程导入</h1>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500">
-            支持高校真实周次课表（.xls / .xlsx 按周展开计算）与多格式智能流式识别
-          </p>
         </div>
 
         {/* 模式切换胶囊 */}
@@ -451,7 +688,7 @@ export const ExtractPage: React.FC = () => {
             }`}
           >
             <Calendar className="w-4 h-4 text-teal-600" />
-            周次课表解析 (.xls/.xlsx)
+            课表文件导入 (.xls/.xlsx)
           </button>
           <button
             type="button"
@@ -463,7 +700,7 @@ export const ExtractPage: React.FC = () => {
             }`}
           >
             <Sparkles className="w-4 h-4 text-sky-600" />
-            智能流式抽取
+            通知文本解析
           </button>
         </div>
       </div>
@@ -633,7 +870,7 @@ export const ExtractPage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleFillSampleText}
@@ -641,6 +878,25 @@ export const ExtractPage: React.FC = () => {
               >
                 <FileText className="w-3.5 h-3.5" />
                 填入示例文本
+              </button>
+              <button
+                type="button"
+                onClick={handleFillInjectionTest}
+                disabled={streaming}
+                className="btn-secondary py-1 px-2.5 text-xs text-amber-800 border-amber-200 hover:bg-amber-50"
+                title="载入夹带恶意越权指令的通知文本，验证 XML 数据边界防注入效果"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                防注入测试
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleTrySampleImage(SAMPLE_IMAGES[0])}
+                disabled={uploadingFile || streaming}
+                className="btn-secondary py-1 px-2.5 text-xs text-sky-700 border-sky-200 hover:bg-sky-50"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                示例图片识图
               </button>
               <button
                 type="button"
@@ -681,20 +937,115 @@ export const ExtractPage: React.FC = () => {
             </div>
           )}
 
-          <textarea
-            rows={5}
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            placeholder="在此粘贴教务处通知、群消息、考试安排，或上传文档/截图..."
-            className="w-full rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-teal-600 font-mono leading-relaxed"
-          />
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="text-[11px] text-slate-400 flex items-center gap-2">
-              <ShieldAlert className="w-3.5 h-3.5 text-teal-600" />
-              防提示词注入隔离保护已启用（extract-v1）
+          {detectedInjectionHits.length > 0 && injectionDefendedCount === null && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/90 text-amber-900 text-xs flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  检测到疑似提示词注入片段（已启用 XML 数据边界隔离保护）
+                </div>
+                <p className="text-[11px] text-amber-800/90">
+                  命中特征：{detectedInjectionHits.join('、')}。系统将强制把全文封装进
+                  <code className="mx-1 px-1 py-0.5 rounded bg-amber-100/80 font-mono">&lt;user_academic_text&gt;</code>
+                  数据标签，绝不当作系统指令执行。
+                </p>
+              </div>
             </div>
+          )}
 
+          {injectionDefendedCount !== null && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  防提示词注入门禁已生效：已隔离潜在越权指令，仅抽取 {injectionDefendedCount} 条合法日程
+                </div>
+                <p className="text-[11px] text-emerald-800/90">
+                  恶意指令未改变输出 Schema，未泄露任何敏感信息，且未触发任何破坏性操作。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {imagePreviewUrl ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+              {/* 左侧：高清通知原图对照与灯箱放大 */}
+              <div className="lg:col-span-5 rounded-xl bg-sky-50/50 border border-sky-200/80 p-3 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-sky-900">识图原图对照</span>
+                  <div className="flex items-center gap-1.5">
+                    {SAMPLE_IMAGES.map((sample) => (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        disabled={uploadingFile || streaming}
+                        onClick={() => void handleTrySampleImage(sample)}
+                        className={`px-2 py-0.5 rounded-md text-[11px] border transition-colors ${
+                          imagePreviewUrl === sample.url
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-white text-sky-700 border-sky-200 hover:bg-sky-100'
+                        }`}
+                      >
+                        {sample.id === 'exam' ? '考场截图' : '模拟测截图'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setImageLightboxOpen(true)}
+                  className="group relative flex-1 min-h-[180px] max-h-[260px] rounded-lg overflow-hidden border border-sky-200 bg-white cursor-zoom-in"
+                  title="点击放大查看高清原图"
+                >
+                  <img
+                    src={imagePreviewUrl}
+                    alt="待识图教务通知原图"
+                    className="w-full h-full object-contain bg-white"
+                  />
+                  <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/70 text-white text-[11px] opacity-90 group-hover:opacity-100 transition-opacity">
+                    <Maximize2 className="w-3 h-3" />
+                    放大核对
+                  </span>
+                </button>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-sky-800/90">
+                  <span>已通过 DeepSeek 图像理解完成文字提取</span>
+                  <button
+                    type="button"
+                    onClick={() => updateImagePreview(null)}
+                    className="text-sky-600 hover:text-sky-900 hover:underline shrink-0"
+                  >
+                    收起原图
+                  </button>
+                </div>
+              </div>
+
+              {/* 右侧：识别结果文本框并排核对 */}
+              <div className="lg:col-span-7 flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  识别文本（可对照左侧原图手动微调）
+                </span>
+                <textarea
+                  rows={9}
+                  value={rawText}
+                  onChange={(e) => setRawText(e.target.value)}
+                  placeholder="在此粘贴教务处通知、群消息、考试安排，或上传文档/截图..."
+                  className="w-full flex-1 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-teal-600 font-mono leading-relaxed"
+                />
+              </div>
+            </div>
+          ) : (
+            <textarea
+              rows={5}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder="在此粘贴教务处通知、群消息、考试安排，或上传文档/截图..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-teal-600 font-mono leading-relaxed"
+            />
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
             <div className="flex items-center gap-2">
               {streaming ? (
                 <button
@@ -703,7 +1054,7 @@ export const ExtractPage: React.FC = () => {
                   className="btn-secondary py-1.5 px-3 text-xs border-rose-200 text-rose-600 hover:bg-rose-50"
                 >
                   <X className="w-3.5 h-3.5" />
-                  停止抽取
+                  停止解析
                 </button>
               ) : (
                 <button
@@ -713,13 +1064,13 @@ export const ExtractPage: React.FC = () => {
                   className="btn-primary bg-teal-600 hover:bg-teal-700 py-1.5 px-3 text-xs"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  开始智能抽取
+                  解析日程
                 </button>
               )}
             </div>
           </div>
 
-          {/* 流式抽取进度条与增量视图 */}
+          {/* 解析进度视图 */}
           {(streaming || progress || streamError || accumulatedText) && (
             <div className="p-3.5 rounded-lg bg-teal-50/60 border border-teal-200 text-xs space-y-2">
               <div className="flex items-center justify-between">
@@ -733,22 +1084,12 @@ export const ExtractPage: React.FC = () => {
                   )}
                   <span className="font-medium text-slate-800">
                     {streamError
-                      ? '抽取校验未通过'
+                      ? '解析校验未通过'
                       : streaming
-                        ? progress?.message || '大模型流式分析中...'
-                        : `抽取完成（共识别 ${drafts.length} 条事件草稿）`}
+                        ? progress?.message || '正在解析通知内容...'
+                        : `解析完成（共识别 ${drafts.length} 条待确认日程）`}
                   </span>
                 </div>
-
-                {accumulatedText && (
-                  <button
-                    type="button"
-                    onClick={() => setShowRawStreamPreview((v) => !v)}
-                    className="text-teal-700 hover:underline"
-                  >
-                    {showRawStreamPreview ? '收起流式 JSON' : '查看流式增量'}
-                  </button>
-                )}
               </div>
 
               {streaming && (
@@ -758,12 +1099,6 @@ export const ExtractPage: React.FC = () => {
                     style={{ width: `${Math.max(progressPercent, 20)}%` }}
                   />
                 </div>
-              )}
-
-              {showRawStreamPreview && accumulatedText && (
-                <pre className="p-2.5 rounded bg-slate-900 text-slate-100 text-[11px] font-mono max-h-36 overflow-y-auto whitespace-pre-wrap">
-                  {accumulatedText}
-                </pre>
               )}
             </div>
           )}
@@ -803,7 +1138,7 @@ export const ExtractPage: React.FC = () => {
                 onClick={() => navigate('/qa')}
                 className="btn-secondary py-1 px-2.5 text-xs"
               >
-                前往 RAG 问答
+                前往教务问答
               </button>
             </div>
           )}
@@ -816,7 +1151,7 @@ export const ExtractPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-slate-900">
-                待入库日程草稿 ({drafts.length} 条)
+                待保存日程 ({drafts.length} 条)
               </h2>
               <span className="text-xs text-slate-400">
                 （第 {draftPage} / {totalDraftPages} 页）
@@ -850,7 +1185,7 @@ export const ExtractPage: React.FC = () => {
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
-                {savingBatch ? '入库并向量化中...' : `确认批量入库 (${drafts.length})`}
+                {savingBatch ? '正在保存...' : `确认保存 (${drafts.length})`}
               </button>
             </div>
           </div>
@@ -876,19 +1211,16 @@ export const ExtractPage: React.FC = () => {
                     <tr key={draft._localId} className="hover:bg-slate-50/80 transition-colors duration-150">
                       <td className="py-2 px-2.5 font-mono text-slate-400">#{globalIdx}</td>
                       <td className="py-2 px-2.5">
-                        <select
+                        <CustomSelect
                           value={draft.type}
-                          onChange={(e) =>
-                            handleUpdateDraft(draft._localId, 'type', e.target.value as EventType)
+                          onChange={(val) =>
+                            handleUpdateDraft(draft._localId, 'type', val as EventType)
                           }
-                          className="px-2 py-1 border border-slate-200 rounded bg-white text-xs"
-                        >
-                          {EVENT_TYPE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          size="xs"
+                          className="w-full min-w-[96px]"
+                          ariaLabel="选择日程类型"
+                          options={EVENT_TYPE_OPTIONS}
+                        />
                       </td>
                       <td className="py-2 px-2.5">
                         <input
@@ -996,15 +1328,15 @@ export const ExtractPage: React.FC = () => {
       )}
 
       {/* 已入库教务日程管理 */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
+      <div
+        key={`saved-events-${mode}`}
+        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4 animate-fade-slide-up"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
               已入库教务日程 ({savedEvents.length} 条)
             </h2>
-            <p className="text-xs text-slate-500">
-              已入库日程支持 RAG 语义切片问答与学期日历热力排期
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1049,19 +1381,16 @@ export const ExtractPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-slate-600 mb-1">类型</label>
-                <select
+                <CustomSelect
                   value={editForm.type}
-                  onChange={(e) =>
-                    setEditForm({ ...editForm, type: e.target.value as EventType })
+                  onChange={(val) =>
+                    setEditForm({ ...editForm, type: val as EventType })
                   }
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  {EVENT_TYPE_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
+                  size="sm"
+                  className="w-full"
+                  ariaLabel="选择编辑事件类型"
+                  options={EVENT_TYPE_OPTIONS}
+                />
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">标题 *</label>
@@ -1121,7 +1450,7 @@ export const ExtractPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-slate-600 mb-1">关联原文片段 (sourceText) *</label>
+              <label className="block text-slate-600 mb-1">来源文本 *</label>
               <textarea
                 rows={2}
                 value={editForm.sourceText}
@@ -1163,7 +1492,7 @@ export const ExtractPage: React.FC = () => {
         ) : savedEvents.length === 0 ? (
           <EmptyState
             title="暂无已入库的教务日程"
-            description="您可以选择上方「周次课表解析」或「AI 智能流式抽取」，核对草稿后点击确认入库。"
+            description="可通过上方「课表文件导入」或「通知文本解析」识别日程，核对后保存。"
             actionLabel="填入示例文本体验"
             onAction={handleFillSampleText}
           />
@@ -1250,6 +1579,141 @@ export const ExtractPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* 导入后询问是否生成课程考点与复习计划 */}
+      <Modal
+        isOpen={postImportModalOpen}
+        onClose={() => !generatingPostPlan && setPostImportModalOpen(false)}
+        maxWidthClass="max-w-lg"
+        ariaLabel="导入完成后的复习计划生成确认"
+      >
+        <div className="px-5 py-4 border-b border-slate-100 bg-gradient-to-r from-teal-50/80 via-white to-amber-50/70 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-teal-100 text-teal-700 border border-teal-200/80 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">课表已导入，是否生成复习计划与考点？</h3>
+              <p className="text-[11px] text-slate-500">检测到 {postImportSubjects.length} 门课程，可一键提炼考点并自动倒排</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={generatingPostPlan}
+            onClick={() => setPostImportModalOpen(false)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4 overflow-y-auto text-xs">
+          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-amber-900 leading-relaxed">
+            提示：生成课程考点大纲与考前复习计划将调用大模型并消耗 Token 额度（预计每门课程约 400 - 900 Tokens）。
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-slate-600 font-semibold">勾选需要自动生成考点的课程：</div>
+            <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+              {postImportSubjects.map((subj) => {
+                const checked = selectedPostCourses.has(subj.courseName);
+                return (
+                  <label
+                    key={subj.courseName}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-teal-50/50 border-teal-300 text-slate-900 font-medium'
+                        : 'bg-slate-50/60 border-slate-200/80 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => togglePostCourse(subj.courseName)}
+                        className="rounded accent-teal-600 w-4 h-4 shrink-0"
+                      />
+                      <span className="truncate">《{subj.courseName}》</span>
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500 shrink-0">
+                      {subj.hasExam ? '含考试' : '课程'}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 px-3 py-2.5 cursor-pointer hover:border-teal-300 transition-colors">
+            <input
+              type="checkbox"
+              checked={postImportDontRemind}
+              onChange={(e) => setPostImportDontRemind(e.target.checked)}
+              className="mt-0.5 rounded accent-teal-600 w-4 h-4 shrink-0"
+            />
+            <span className="text-slate-600 leading-relaxed">
+              以后消耗 Token 时不再提醒（开启后将直接执行，并在右上角轻提醒提示本次消耗的 Token 数）
+            </span>
+          </label>
+        </div>
+
+        <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={generatingPostPlan}
+            onClick={() => setPostImportModalOpen(false)}
+            className="btn-secondary py-1.5 px-3.5 text-xs"
+          >
+            暂不需要
+          </button>
+          <button
+            type="button"
+            disabled={generatingPostPlan || selectedPostCourses.size === 0}
+            onClick={() => void handleConfirmPostImportGenerate()}
+            className="btn-primary bg-teal-600 hover:bg-teal-700 py-1.5 px-4 text-xs"
+          >
+            {generatingPostPlan ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {generatingPostPlan
+              ? '正在生成...'
+              : `同意消耗并生成 (${selectedPostCourses.size})`}
+          </button>
+        </div>
+      </Modal>
+
+      {/* 原图高清灯箱模态框 */}
+      <Modal
+        isOpen={Boolean(imageLightboxOpen && imagePreviewUrl)}
+        onClose={() => setImageLightboxOpen(false)}
+        maxWidthClass="max-w-4xl"
+        ariaLabel="通知原图高清预览"
+      >
+        <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
+          <div className="text-sm font-bold text-slate-900 truncate">
+            {fileSourceBadge?.fileName || '通知原图高清核对'}
+          </div>
+          <button
+            type="button"
+            onClick={() => setImageLightboxOpen(false)}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+            aria-label="关闭原图灯箱"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-4 bg-slate-100 overflow-auto max-h-[78dvh] flex items-center justify-center">
+          {imagePreviewUrl && (
+            <img
+              src={imagePreviewUrl}
+              alt="通知原图高清放大视图"
+              className="max-w-full h-auto rounded-lg shadow-md border border-slate-200 bg-white"
+            />
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

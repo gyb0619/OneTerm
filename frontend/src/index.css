@@ -90,3 +90,78 @@ body {
     @apply transition-colors duration-150 hover:bg-slate-50/80;
   }
 }
+
+/* 原生 <dialog> 模态框与 Top Layer 滚动隔离（避免锁定 body overflow 破坏 sticky） */
+dialog.oneterm-modal:modal {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+}
+
+dialog.oneterm-modal::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+body.oneterm-modal-open #root {
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+/* Popover 容器样式重置，防止浏览器默认边距居中覆盖固定坐标 */
+[popover].oneterm-toast-layer,
+[popover].oneterm-select-menu {
+  margin: 0;
+  background: transparent;
+}
+
+[popover].oneterm-toast-layer {
+  inset: 5rem 1.5rem auto auto;
+  padding: 0;
+  border: none;
+}
+
+[popover].oneterm-toast-layer:not(:popover-open) {
+  display: none;
+}
+
+[popover].oneterm-select-menu:not(:popover-open) {
+  display: none;
+}
+
+[popover].oneterm-context-menu {
+  margin: 0;
+  background: rgba(255, 255, 255, 0.96);
+}
+
+[popover].oneterm-context-menu:not(:popover-open) {
+  display: none;
+}
+
+@keyframes toastSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(16px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toastSlideIn 0.22s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-toast-in {
+    animation: none;
+  }
+}

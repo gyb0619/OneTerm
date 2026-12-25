@@ -2,8 +2,11 @@ import { httpClient } from '../../shared/api/httpClient';
 import type {
   CalendarOverviewResponse,
   ConflictPairDto,
+  EventDto,
   RemindersSummaryResponse,
+  ResolveConflictResponse,
   ReviewTopicDto,
+  TokenUsageDto,
   UserProfileResponse,
 } from '../../shared/types/api';
 
@@ -28,6 +31,7 @@ export interface SuggestCourseTopicsResponse {
   eventId?: number;
   courseName: string;
   topics: string[];
+  usage?: TokenUsageDto | null;
 }
 
 export interface BatchCreateReviewTopicsPayload {
@@ -77,6 +81,18 @@ export const calendarApi = {
 
   getConflicts: () => httpClient.get<ConflictPairDto[]>('/api/calendar/conflicts'),
 
+  resolveConflict: (eventAId: number, eventBId: number) =>
+    httpClient.post<ResolveConflictResponse>('/api/calendar/conflicts/resolve', {
+      eventAId,
+      eventBId,
+    }),
+
+  applyConflictResolution: (payload: {
+    targetEventId: number;
+    newStartTime: string;
+    newEndTime: string;
+  }) => httpClient.post<EventDto>('/api/calendar/conflicts/apply', payload),
+
   dismissReminder: (itemId: string) =>
     httpClient.post<{ success: boolean }>(`/api/calendar/reminders/${encodeURIComponent(itemId)}/dismiss`),
 
@@ -88,9 +104,12 @@ export const calendarApi = {
   restoreReminders: () =>
     httpClient.post<{ success: boolean; restored: number }>('/api/calendar/reminders/restore'),
 
-  getReminders: (referenceDate?: string) => {
-    const query = referenceDate ? `?referenceDate=${encodeURIComponent(referenceDate)}` : '';
-    return httpClient.get<RemindersSummaryResponse>(`/api/calendar/reminders${query}`);
+  getReminders: (referenceDate?: string, smartFallback = false) => {
+    const params = new URLSearchParams();
+    if (referenceDate) params.set('referenceDate', referenceDate);
+    if (smartFallback) params.set('smartFallback', 'true');
+    const query = params.toString();
+    return httpClient.get<RemindersSummaryResponse>(`/api/calendar/reminders${query ? `?${query}` : ''}`);
   },
 
   getReviewTopics: (eventId?: number) => {

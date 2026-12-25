@@ -1,17 +1,24 @@
 import { httpClient } from '../../shared/api/httpClient';
-import type { QaCitationDto } from '../../shared/types/api';
+import type { CalendarOverviewResponse, QaActionDto, QaCitationDto } from '../../shared/types/api';
+import {
+  DEFAULT_SEMESTER_START,
+  getSemesterWeekNumber,
+  parseEventDateTimeParts,
+} from '../calendar/dateUtils';
 
 export type RetrievalMode = 'embedding' | 'bm25';
 
 export interface QaIndexResponse {
   chunkCount: number;
   mode: RetrievalMode;
+  tokensUsed?: number;
 }
 
 export interface QaAskDoneResult {
   answer: string;
   retrievalMode: RetrievalMode;
   citations: QaCitationDto[];
+  actions?: QaActionDto[];
 }
 
 export interface QaHistoryItem {
@@ -23,118 +30,149 @@ export interface QaHistoryItem {
   createdAt: string;
 }
 
-export interface QuickQuestionGroup {
-  tag: string;
-  questions: readonly string[];
+export interface QuickPromptItem {
+  category: string;
+  text: string;
+}
+
+const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function toLocalDateStr(d: Date): string {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function formatMonthDay(dateStr: string): string {
+  const parts = dateStr.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3) return dateStr;
+  return `${parts[1]}月${parts[2]}日`;
 }
 
 /**
- * 带有动态变量插值的智能问答推荐问题模板库
+ * 基于真实当前日期、当前教学周与用户实际日程动态生成实时快捷提问池。
  */
-export interface DynamicPromptTemplate {
-  category: string;
-  generate: () => string;
+export function buildRealtimeQuickPrompts(
+  overview: CalendarOverviewResponse | null,
+  semesterStart: string = DEFAULT_SEMESTER_START,
+  now: Date = new Date()
+): QuickPromptItem[] {
+  const todayStr = toLocalDateStr(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowStr = toLocalDateStr(tomorrow);
+  const todayWeekday = WEEKDAY_NAMES[now.getDay()];
+  const currentWeek = getSemesterWeekNumber(todayStr, semesterStart);
+
+  const pool: QuickPromptItem[] = [
+    {
+      category: '今日空闲',
+      text: `今天（${formatMonthDay(todayStr)} ${todayWeekday}）有课或截止吗？哪段时间空闲？`,
+    },
+    {
+      category: '本周概览',
+      text: `第 ${currentWeek} 周有哪些重要考试、截止作业或需要注意的安排？`,
+    },
+  ];
+
+  const events = overview?.events ?? [];
+  const conflicts = overview?.conflicts ?? [];
+
+  // 1. 真实即将到来的考试
+  const upcomingExams = events
+    .filter((e) => e.type === 'exam' && parseEventDateTimeParts(e.startTime).dateStr >= todayStr)
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  if (upcomingExams.length > 0) {
+    const first = upcomingExams[0];
+    pool.push({
+      category: '考试冲刺',
+      text: `距离${first.title}还有几天？在哪个考场、重点考什么？`,
+    });
+    if (upcomingExams.length > 1) {
+      const second = upcomingExams[1];
+      pool.push({
+        category: '考点复习',
+        text: `结合${second.title}的时间，建议我优先复习哪几个核心考点？`,
+      });
+    }
+  }
+
+  // 2. 真实即将截止的作业
+  const upcomingDeadlines = events
+    .filter((e) => e.type === 'deadline' && parseEventDateTimeParts(e.endTime).dateStr >= todayStr)
+    .sort((a, b) => a.endTime.localeCompare(b.endTime));
+  if (upcomingDeadlines.length > 0) {
+    const dl = upcomingDeadlines[0];
+    pool.push({
+      category: '作业截止',
+      text: `${dl.title}具体几点截止？需要注意什么要求？`,
+    });
+  }
+
+  // 3. 真实冲突日期排查
+  const upcomingConflicts = conflicts
+    .filter((c) => parseEventDateTimeParts(c.overlapEnd).dateStr >= todayStr)
+    .sort((a, b) => a.overlapStart.localeCompare(b.overlapStart));
+  const conflictTarget = upcomingConflicts[0] ?? conflicts[0];
+  if (conflictTarget) {
+    const cDate = parseEventDateTimeParts(conflictTarget.overlapStart).dateStr;
+    pool.push({
+      category: '冲突预警',
+      text: `${formatMonthDay(cDate)}有哪些日程重叠？怎么调整更合理？`,
+    });
+  }
+
+  // 4. 真实课程教室信息
+  const uniqueCourses = Array.from(
+    new Set(
+      events
+        .filter((e) => e.type === 'course' && e.courseName && e.courseName.trim())
+        .map((e) => e.courseName!.trim())
+    )
+  );
+  if (uniqueCourses.length > 0) {
+    const pick = uniqueCourses[now.getDate() % uniqueCourses.length];
+    pool.push({
+      category: '课程教室',
+      text: `《${pick}》平时在哪个教室上课？本周还有几节？`,
+    });
+  }
+
+  // 5. 智能日程操作建议（始终实时）
+  pool.push(
+    {
+      category: '智能操作',
+      text: `帮我新建一个明天（${formatMonthDay(tomorrowStr)}）15:00-16:30 的课程复习自习`,
+    },
+    {
+      category: '复习排期',
+      text: '结合接下来的期末考试安排，帮我自动重排复习计划',
+    }
+  );
+
+  // 去重并保证顺序自然
+  const seen = new Set<string>();
+  return pool.filter((item) => {
+    if (seen.has(item.text)) return false;
+    seen.add(item.text);
+    return true;
+  });
 }
 
-export const DYNAMIC_PROMPT_POOL: readonly DynamicPromptTemplate[] = [
-  {
-    category: '时间空闲',
-    generate: () => {
-      const weekdays = ['周一', '周二', '周三', '周四', '周五'];
-      const target = weekdays[Math.floor(Math.random() * weekdays.length)];
-      return `${target}下午我有空吗？有几节课？`;
-    },
-  },
-  {
-    category: '课程教室',
-    generate: () => {
-      const courses = ['算法设计与分析', '操作系统', '计算机网络'];
-      const c = courses[Math.floor(Math.random() * courses.length)];
-      return `《${c}》平时在哪个教室上课？主讲是谁？`;
-    },
-  },
-  {
-    category: '考试冲刺',
-    generate: () => {
-      const exams = ['算法设计与分析期中随堂测验', '计算机网络期末考试', '操作系统期中上机考核'];
-      const e = exams[Math.floor(Math.random() * exams.length)];
-      return `距离《${e}》还有几天？在什么考场？`;
-    },
-  },
-  {
-    category: '冲突预警',
-    generate: () => {
-      const dates = ['11月4日', '11月6日', '本周三', '本周五'];
-      const d = dates[Math.floor(Math.random() * dates.length)];
-      return `${d}有哪些日程重叠或时间冲突？`;
-    },
-  },
-  {
-    category: '考点复习',
-    generate: () => {
-      const subjects = ['计算机网络', '算法设计与分析', '操作系统'];
-      const s = subjects[Math.floor(Math.random() * subjects.length)];
-      return `《${s}》考前建议重点复习哪几个核心考点？`;
-    },
-  },
-  {
-    category: '作业截止',
-    generate: () => {
-      const homeworks = ['算法第二次实验报告', '计网抓包分析报告', '操作系统页面置换模拟'];
-      const hw = homeworks[Math.floor(Math.random() * homeworks.length)];
-      return `最近《${hw}》的最晚提交截止时间是什么时候？`;
-    },
-  },
-  {
-    category: '学期周次',
-    generate: () => {
-      const weeks = [11, 12, 13];
-      const w = weeks[Math.floor(Math.random() * weeks.length)];
-      return `第 ${w} 教学周有哪些重要考试和复习规划？`;
-    },
-  },
-];
-
-export function getRandomPrompts(count = 3): { category: string; text: string }[] {
-  const shuffled = [...DYNAMIC_PROMPT_POOL].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, Math.min(count, shuffled.length)).map((item) => ({
-    category: item.category,
-    text: item.generate(),
-  }));
+export function pickQuickPrompts(
+  pool: readonly QuickPromptItem[],
+  count = 3,
+  excludeTexts: readonly string[] = []
+): QuickPromptItem[] {
+  const exclude = new Set(excludeTexts);
+  const preferred = pool.filter((item) => !exclude.has(item.text));
+  const source = preferred.length >= count ? preferred : [...pool];
+  const shuffled = [...source].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, Math.min(count, shuffled.length));
 }
 
-export const QUICK_QUESTION_GROUPS: readonly QuickQuestionGroup[] = [
-  {
-    tag: '时间与空闲排查',
-    questions: [
-      '下周三有空吗？',
-      '今天我有课吗？',
-      '本周有哪些日程冲突？',
-    ],
-  },
-  {
-    tag: '考试与作业截止',
-    questions: [
-      '期末前哪几门最紧？',
-      '下周有哪些考试或随堂测验？',
-      '计算机网络期末考试在什么时间和考场？',
-    ],
-  },
-  {
-    tag: '课程地点与复习',
-    questions: [
-      '算法设计与分析平时在哪个教室上课？',
-      '操作系统机考前建议重点复习哪些考点？',
-    ],
-  },
-] as const;
-
-export const QUICK_QUESTIONS: readonly string[] = [
-  '下周三有空吗？',
-  '期末前哪几门最紧？',
-  '本周有哪些日程冲突？',
-  '计算机网络期末考试在什么时间和考场？',
-] as const;
+export function getRandomPrompts(count = 3): QuickPromptItem[] {
+  return pickQuickPrompts(buildRealtimeQuickPrompts(null), count);
+}
 
 /**
  * 调用 POST /api/qa/index 重建当前登录用户的事件原文切片与向量索引

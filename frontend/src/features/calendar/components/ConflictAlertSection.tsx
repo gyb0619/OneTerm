@@ -22,9 +22,6 @@ export const ConflictAlertSection: React.FC<ConflictAlertSectionProps> = ({
         </div>
         <div>
           <h3 className="text-sm font-semibold text-emerald-900">日程无时间冲突</h3>
-          <p className="text-xs text-emerald-700">
-            当前所有课程、考试、作业与活动均未发生时间重叠（首尾相接日程已自动豁免）。
-          </p>
         </div>
       </div>
     );
@@ -80,7 +77,7 @@ export const ConflictAlertSection: React.FC<ConflictAlertSectionProps> = ({
                         : 'bg-amber-500 text-white'
                     }`}
                   >
-                    {isFull ? '完全重叠 (FULL_OVERLAP)' : '部分重叠 (PARTIAL_OVERLAP)'}
+                    {isFull ? '完全重叠' : '部分重叠'}
                   </span>
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-red-700">
                     <Clock className="w-3.5 h-3.5" />

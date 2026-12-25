@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   Bot,
+  CalendarCheck2,
+  CalendarPlus,
+  CheckCircle2,
+  ChevronDown,
   Database,
   History,
   Loader2,
@@ -21,11 +25,18 @@ import {
   Clock,
   ChevronRight,
 } from 'lucide-react';
+import { httpClient } from '../../shared/api/httpClient';
 import { useSseStream } from '../../shared/hooks/useSseStream';
 import { useAppStore } from '../../shared/store/useAppStore';
-import type { ApiError, QaCitationDto } from '../../shared/types/api';
+import { useToastStore } from '../../shared/store/useToastStore';
+import { reportTokenUsage, requestTokenConsent } from '../../shared/store/useTokenConsentStore';
+import { Modal } from '../../shared/components/Modal';
+import { calendarApi } from '../calendar/api';
+import { DEFAULT_SEMESTER_START } from '../calendar/dateUtils';
+import type { ApiError, QaActionDto, QaCitationDto, SseProgressEvent } from '../../shared/types/api';
 import {
-  getRandomPrompts,
+  buildRealtimeQuickPrompts,
+  pickQuickPrompts,
   rebuildQaIndex,
   fetchQaHistory,
   deleteQaHistoryItem,
@@ -33,6 +44,7 @@ import {
   type QaAskDoneResult,
   type QaHistoryItem,
   type QaIndexResponse,
+  type QuickPromptItem,
   type RetrievalMode,
 } from './api';
 import { CitationCardList } from './CitationCardList';
@@ -44,11 +56,24 @@ interface QaConversationTurn {
   answer: string;
   retrievalMode?: RetrievalMode;
   citations: QaCitationDto[];
+  actions?: QaActionDto[];
+  thinkingSteps?: SseProgressEvent[];
   status: 'streaming' | 'done' | 'error';
   errorMessage?: string;
   promptTokens?: number;
   completionTokens?: number;
   createdAt?: string;
+}
+
+/** 剥离流式末尾尚未闭合或已完整的 <proposed_actions> 标签，防止界面闪烁原始 JSON。 */
+function stripActionTagForDisplay(text: string): string {
+  if (!text) return '';
+  let cleaned = text.replace(/<proposed_actions>[\s\S]*?<\/proposed_actions>/gi, '');
+  const openIdx = cleaned.toLowerCase().indexOf('<proposed_actions>');
+  if (openIdx >= 0) {
+    cleaned = cleaned.slice(0, openIdx);
+  }
+  return cleaned.trim();
 }
 
 function formatDisplayTime(isoString?: string): string {
@@ -71,6 +96,7 @@ function formatDisplayTime(isoString?: string): string {
  */
 const MarkdownAnswer: React.FC<{ content: string }> = ({ content }) => {
   if (!content) return null;
+  const cleanContent = stripActionTagForDisplay(content).replace(/[\p{Extended_Pictographic}\uFE0F\u2600-\u27BF]/gu, '');
 
   return (
     <div className="qa-markdown-root text-sm sm:text-base text-slate-700 leading-relaxed break-words space-y-2.5">
@@ -150,25 +176,64 @@ const MarkdownAnswer: React.FC<{ content: string }> = ({ content }) => {
           ),
         }}
       >
-        {content}
+        {cleanContent}
       </ReactMarkdown>
     </div>
   );
 };
 
 export const QaPage: React.FC = () => {
+  const navigate = useNavigate();
+  const { setHighlightedEventId } = useAppStore();
+  const pushToast = useToastStore((s) => s.pushToast);
   const [questionInput, setQuestionInput] = useState('');
   const [turns, setTurns] = useState<QaConversationTurn[]>([]);
-  const [suggestedPrompts, setSuggestedPrompts] = useState(() => getRandomPrompts(3));
+  const [promptPool, setPromptPool] = useState<QuickPromptItem[]>(() =>
+    buildRealtimeQuickPrompts(null)
+  );
+  const [suggestedPrompts, setSuggestedPrompts] = useState<QuickPromptItem[]>(() =>
+    buildRealtimeQuickPrompts(null).slice(0, 3)
+  );
   const [historyList, setHistoryList] = useState<QaHistoryItem[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [indexing, setIndexing] = useState(false);
   const [indexStatus, setIndexStatus] = useState<QaIndexResponse | null>(null);
   const [indexError, setIndexError] = useState<string | null>(null);
+  const [expandedThinkingMap, setExpandedThinkingMap] = useState<Record<string, boolean>>({});
+  const [actionStatusMap, setActionStatusMap] = useState<
+    Record<string, { state: 'idle' | 'running' | 'done' | 'error'; message?: string; eventId?: number }>
+  >({});
 
   const handleShufflePrompts = useCallback(() => {
-    setSuggestedPrompts(getRandomPrompts(3));
+    setSuggestedPrompts((prev) =>
+      pickQuickPrompts(
+        promptPool,
+        3,
+        prev.map((item) => item.text)
+      )
+    );
+  }, [promptPool]);
+
+  // 挂载时实时拉取用户日程，结合真实当前日期生成动态快捷提问
+  useEffect(() => {
+    let active = true;
+    const semesterStart =
+      window.localStorage.getItem('oneterm.semesterStart') || DEFAULT_SEMESTER_START;
+    void calendarApi
+      .getOverview()
+      .then((overview) => {
+        if (!active) return;
+        const pool = buildRealtimeQuickPrompts(overview, semesterStart, new Date());
+        setPromptPool(pool);
+        setSuggestedPrompts(pool.slice(0, 3));
+      })
+      .catch(() => {
+        // 保持基于真实当前日期生成的兜底提问
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const turnsEndRef = useRef<HTMLDivElement | null>(null);
@@ -220,17 +285,29 @@ export const QaPage: React.FC = () => {
 
   const handleRebuildIndex = useCallback(async () => {
     if (indexing || streaming) return;
+    const approved = await requestTokenConsent({
+      actionLabel: '同步并重建日程向量索引',
+      description: '将对当前所有教务日程重新生成检索切片与向量（启用向量模型时会消耗少量 Tokens）。',
+      estimatedHint: '约 100 - 600 Tokens',
+    });
+    if (!approved) return;
+
     setIndexing(true);
     setIndexError(null);
     try {
       const res = await rebuildQaIndex();
       setIndexStatus(res);
+      reportTokenUsage('日程向量索引同步', { totalTokens: res.tokensUsed || 0 });
+      pushToast({
+        variant: 'success',
+        message: `已同步 ${res.chunkCount} 条日程检索索引`,
+      });
     } catch (err) {
-      setIndexError((err as Error).message || '重建切片索引失败，请稍后重试');
+      setIndexError((err as Error).message || '同步数据失败，请稍后重试');
     } finally {
       setIndexing(false);
     }
-  }, [indexing, streaming]);
+  }, [indexing, streaming, pushToast]);
 
   // 新开会话：清空当前视口，保留数据库历史
   const handleNewConversation = useCallback(() => {
@@ -244,6 +321,13 @@ export const QaPage: React.FC = () => {
       const q = rawQuestion.trim();
       if (!q || streaming) return;
 
+      const approved = await requestTokenConsent({
+        actionLabel: '教务智能问答',
+        description: '将检索相关课表、考试与通知原文，并调用大模型生成带引用的溯源回答。',
+        estimatedHint: '约 500 - 1,500 Tokens',
+      });
+      if (!approved) return;
+
       const turnId = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       activeTurnIdRef.current = turnId;
       setQuestionInput('');
@@ -253,16 +337,33 @@ export const QaPage: React.FC = () => {
         question: q,
         answer: '',
         citations: [],
+        actions: [],
+        thinkingSteps: [],
         status: 'streaming',
         createdAt: new Date().toISOString(),
       };
 
+      setExpandedThinkingMap((prev) => ({ ...prev, [turnId]: true }));
       setTurns((prev) => [...prev, newTurn]);
 
       await startStream(
         '/api/qa/ask/stream',
         { question: q },
         {
+          onProgress: (prog) => {
+            setTurns((prev) =>
+              prev.map((item) => {
+                if (item.id !== turnId) return item;
+                const existing = item.thinkingSteps || [];
+                const idx = existing.findIndex((s) => s.step === prog.step);
+                const nextSteps =
+                  idx >= 0
+                    ? existing.map((s, i) => (i === idx ? prog : s))
+                    : [...existing, prog];
+                return { ...item, thinkingSteps: nextSteps };
+              })
+            );
+          },
           onDelta: (_delta, accumulated) => {
             setTurns((prev) =>
               prev.map((item) =>
@@ -282,6 +383,7 @@ export const QaPage: React.FC = () => {
                       answer: payload?.answer || item.answer,
                       retrievalMode: payload?.retrievalMode || 'embedding',
                       citations: Array.isArray(payload?.citations) ? payload.citations : [],
+                      actions: Array.isArray(payload?.actions) ? payload.actions : [],
                       status: 'done',
                       promptTokens: doneEvent.usage?.promptTokens,
                       completionTokens: doneEvent.usage?.completionTokens,
@@ -289,9 +391,10 @@ export const QaPage: React.FC = () => {
                   : item
               )
             );
-            // 问答完成后刷新历史记录与 Token 额度
+            setExpandedThinkingMap((prev) => ({ ...prev, [turnId]: false }));
+            // 问答完成后刷新历史记录与 Token 额度（若免确认模式则右上角提示消耗）
             void loadHistory(false);
-            void useAppStore.getState().refreshCurrentUser();
+            reportTokenUsage('教务智能问答', doneEvent.usage);
           },
           onError: (apiErr: ApiError) => {
             setTurns((prev) =>
@@ -312,6 +415,44 @@ export const QaPage: React.FC = () => {
     [loadHistory, startStream, streaming]
   );
 
+  const handleExecuteAction = useCallback(async (turnId: string, action: QaActionDto) => {
+    const key = `${turnId}:${action.actionId}`;
+    setActionStatusMap((prev) => ({ ...prev, [key]: { state: 'running' } }));
+    try {
+      let createdEventId: number | undefined;
+      if (action.actionType === 'CREATE_EVENT') {
+        const res = await httpClient.post<{ id: number }>('/api/events', {
+          type: action.eventType || 'activity',
+          title: action.title || action.label || '新建日程',
+          startTime: action.startTime,
+          endTime: action.endTime,
+          location: action.location || '',
+          courseName: action.courseName || '',
+          sourceText: `通过教务问答助手创建：${action.summary || action.title || ''}`,
+        });
+        createdEventId = res?.id;
+      } else if (action.actionType === 'RESCHEDULE_EVENT') {
+        const res = await httpClient.post<{ id: number }>('/api/calendar/conflicts/apply', {
+          targetEventId: action.targetEventId,
+          newStartTime: action.startTime,
+          newEndTime: action.endTime,
+        });
+        createdEventId = res?.id;
+      } else if (action.actionType === 'SCHEDULE_REVIEW') {
+        await httpClient.post('/api/calendar/review-topics/schedule', {});
+      }
+      setActionStatusMap((prev) => ({
+        ...prev,
+        [key]: { state: 'done', message: '已执行并同步至日历', eventId: createdEventId },
+      }));
+    } catch (err) {
+      setActionStatusMap((prev) => ({
+        ...prev,
+        [key]: { state: 'error', message: (err as Error).message || '执行失败，请稍后重试' },
+      }));
+    }
+  }, []);
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!questionInput.trim() || streaming) return;
@@ -329,8 +470,12 @@ export const QaPage: React.FC = () => {
       await deleteQaHistoryItem(id);
       setHistoryList((prev) => prev.filter((item) => item.id !== id));
       setTurns((prev) => prev.filter((turn) => turn.historyId !== id));
+      pushToast({ variant: 'success', message: '已删除该条问答记录' });
     } catch (err) {
-      alert((err as Error).message || '删除历史记录失败');
+      pushToast({
+        variant: 'error',
+        message: (err as Error).message || '删除历史记录失败',
+      });
     }
   };
 
@@ -341,8 +486,12 @@ export const QaPage: React.FC = () => {
       setHistoryList([]);
       setTurns([]);
       setIsHistoryOpen(false);
+      pushToast({ variant: 'success', message: '已清空全部问答历史' });
     } catch (err) {
-      alert((err as Error).message || '清空历史记录失败');
+      pushToast({
+        variant: 'error',
+        message: (err as Error).message || '清空历史记录失败',
+      });
     }
   };
 
@@ -377,21 +526,20 @@ export const QaPage: React.FC = () => {
   return (
     <div className="space-y-5 max-w-4xl mx-auto relative pb-4">
       {/* 极简顶栏 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white px-5 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-3 shrink-0">
           <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
             <MessageSquareText className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base sm:text-lg font-bold text-slate-900">教务智能问答 (RAG)</h1>
-            <p className="text-xs text-slate-500 mt-0.5">基于已录入课表与通知进行原文语义检索与溯源</p>
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 whitespace-nowrap">教务问答</h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {indexStatus && (
             <span className="text-xs text-teal-700 bg-teal-50 px-3 py-1 rounded-lg border border-teal-200/60 hidden sm:inline-block">
-              {indexStatus.chunkCount} 个切片 · {indexStatus.mode === 'embedding' ? '向量余弦' : 'BM25'}
+              已同步 {indexStatus.chunkCount} 条日程记录
             </span>
           )}
 
@@ -412,14 +560,14 @@ export const QaPage: React.FC = () => {
             onClick={handleRebuildIndex}
             disabled={indexing || streaming}
             className="btn-secondary py-1.5 px-3 text-xs sm:text-sm text-slate-600 hover:text-slate-900"
-            title="重新生成切片与向量索引"
+            title="同步最新日程数据"
           >
             {indexing ? (
               <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
             ) : (
               <Database className="w-4 h-4" />
             )}
-            <span className="hidden sm:inline">{indexing ? '构建中...' : '重建切片索引'}</span>
+            <span className="hidden sm:inline">{indexing ? '同步中...' : '同步数据'}</span>
           </button>
 
           {/* 历史记录按钮 */}
@@ -461,12 +609,15 @@ export const QaPage: React.FC = () => {
       )}
 
       {/* 侧滑历史记录抽屉 */}
-      {isHistoryOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-xs transition-opacity animate-fade-in">
-            <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-200 animate-slide-in-right">
+      <Modal
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        variant="drawer-right"
+        maxWidthClass="max-w-md"
+        ariaLabel="历史问答记录"
+      >
             {/* 抽屉标题栏 */}
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
               <div className="flex items-center gap-2 text-slate-800">
                 <History className="w-5 h-5 text-teal-600" />
                 <h3 className="text-base font-bold">历史问答记录</h3>
@@ -533,18 +684,12 @@ export const QaPage: React.FC = () => {
                         <Clock className="w-3.5 h-3.5 text-slate-400" />
                         {formatDisplayTime(item.createdAt)}
                       </span>
-                      <span className="text-xs px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200/60 font-mono">
-                        {item.retrievalMode === 'embedding' ? '向量余弦' : 'BM25'}
-                      </span>
                     </div>
                   </div>
                 ))
               )}
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+      </Modal>
 
       {/* 对话列表区 */}
       <div className="space-y-5 min-h-[400px]">
@@ -555,9 +700,6 @@ export const QaPage: React.FC = () => {
             </div>
             <div>
               <h2 className="text-lg sm:text-xl font-bold text-slate-800">关于学期日程，随时提问</h2>
-              <p className="text-sm text-slate-500 mt-1.5 max-w-lg mx-auto leading-relaxed">
-                基于已录入课表与通知进行语义检索，可查询课程地点、空闲排查、考试倒计时与核心考点
-              </p>
             </div>
 
             {/* 精选动态提示词（仅保留 1~3 个动态生成带变量的提示词，支持换一换） */}
@@ -565,7 +707,7 @@ export const QaPage: React.FC = () => {
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-600">
                   <Sparkles className="w-4 h-4 text-teal-600" />
-                  <span>推荐提问（包含动态变量）</span>
+                  <span>常见问题示例</span>
                 </div>
                 <button
                   type="button"
@@ -621,10 +763,57 @@ export const QaPage: React.FC = () => {
                   </div>
 
                   <div className="flex-1 bg-white rounded-2xl rounded-tl-xs border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3.5 animate-fade-in">
+                    {/* 可折叠的「检索与推理过程」实时时间轴 */}
+                    {turn.thinkingSteps && turn.thinkingSteps.length > 0 && (
+                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 overflow-hidden text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedThinkingMap((prev) => ({
+                              ...prev,
+                              [turn.id]: !prev[turn.id],
+                            }))
+                          }
+                          className="w-full px-3.5 py-2 flex items-center justify-between text-slate-600 hover:bg-slate-100/70 transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-2 font-semibold text-slate-700">
+                            {isStreamingThis ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            )}
+                            检索与推理过程（{turn.thinkingSteps.length} 步）
+                          </span>
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                              expandedThinkingMap[turn.id] ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        {expandedThinkingMap[turn.id] && (
+                          <div className="px-3.5 pb-2.5 pt-1 border-t border-slate-200/60 space-y-1.5">
+                            {turn.thinkingSteps.map((st, sIdx) => {
+                              const isLastActive = isStreamingThis && sIdx === turn.thinkingSteps!.length - 1;
+                              return (
+                                <div key={`${turn.id}-step-${st.step}`} className="flex items-start gap-2">
+                                  <span
+                                    className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+                                      isLastActive ? 'bg-teal-600 animate-pulse' : 'bg-emerald-500'
+                                    }`}
+                                  />
+                                  <span className="text-slate-600 leading-relaxed">{st.message}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {isStreamingThis && !turn.answer && (
                       <div className="flex items-center gap-2 text-sm text-slate-500 py-1.5 animate-pulse">
                         <Loader2 className="w-4 h-4 animate-spin text-teal-600" />
-                        <span>正在检索教务切片并生成回答...</span>
+                        <span>正在查询日程并生成回答...</span>
                       </div>
                     )}
 
@@ -635,6 +824,75 @@ export const QaPage: React.FC = () => {
                         {isStreamingThis && (
                           <span className="inline-block w-2 h-4 ml-1 bg-teal-600 animate-pulse rounded-xs align-middle" />
                         )}
+                      </div>
+                    )}
+
+                    {/* 对话驱动的可执行日程动作卡片 */}
+                    {turn.status === 'done' && turn.actions && turn.actions.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        {turn.actions.map((action) => {
+                          const key = `${turn.id}:${action.actionId}`;
+                          const st = actionStatusMap[key] || { state: 'idle' as const };
+                          return (
+                            <div
+                              key={key}
+                              className="p-3 rounded-xl border border-teal-200/90 bg-teal-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <div className="w-8 h-8 rounded-lg bg-teal-600 text-white flex items-center justify-center shrink-0">
+                                  {action.actionType === 'SCHEDULE_REVIEW' ? (
+                                    <CalendarCheck2 className="w-4 h-4" />
+                                  ) : (
+                                    <CalendarPlus className="w-4 h-4" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="font-semibold text-slate-900 text-sm">
+                                    {action.title || action.label}
+                                  </div>
+                                  <div className="text-slate-600 leading-relaxed">{action.summary}</div>
+                                  {action.location && (
+                                    <div className="text-[11px] text-slate-500">地点：{action.location}</div>
+                                  )}
+                                  {st.state === 'error' && (
+                                    <div className="text-[11px] text-rose-600">{st.message}</div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {st.state === 'done' ? (
+                                  <>
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-semibold">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      已同步至日历
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (st.eventId) setHighlightedEventId(st.eventId);
+                                        navigate('/calendar');
+                                      }}
+                                      className="px-2.5 py-1 rounded-lg border border-teal-300 bg-white text-teal-700 hover:bg-teal-50 font-semibold transition-colors"
+                                    >
+                                      前往查看
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={st.state === 'running'}
+                                    onClick={() => void handleExecuteAction(turn.id, action)}
+                                    className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+                                  >
+                                    {st.state === 'running' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                    {st.state === 'running' ? '执行中...' : '确认执行'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -663,22 +921,12 @@ export const QaPage: React.FC = () => {
                     {turn.status === 'done' && (
                       <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-400">
                         <div className="flex items-center gap-2">
-                          <span>
-                            {turn.retrievalMode === 'embedding'
-                              ? '余弦向量检索 (float32)'
-                              : 'BM25 关键词检索'}
-                          </span>
                           {turn.createdAt && (
-                            <span className="text-slate-300">· {formatDisplayTime(turn.createdAt)}</span>
+                            <span className="text-slate-400">{formatDisplayTime(turn.createdAt)}</span>
                           )}
                         </div>
 
                         <div className="flex items-center gap-2">
-                          {turn.promptTokens !== undefined && (
-                            <span className="font-mono">
-                              Tokens: {turn.promptTokens} + {turn.completionTokens}
-                            </span>
-                          )}
                           {turn.historyId && (
                             <button
                               type="button"
